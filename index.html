@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PriceRadar 比價雷達｜台灣跨平台現貨即時比價網</title>
+  <meta name="description" content="整合 PChome 24h、momo購物網、蝦皮購物、Yahoo奇摩購物中心、博客來、樂天市場、酷澎 Coupang 與品牌官網，預設依價格由低到高呈現現貨比價與降價特價提醒通知。" />
+
+  <!-- PWA 與手機加入主畫面（iOS / Android 一致專屬 LOGO） -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0F3D73" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="比價雷達" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=20261221-9" />
+</head>
+<body>
+  <!-- 頂部系統狀態列 -->
+  <div class="top-notice-bar">
+    <div class="container top-notice-inner">
+      <div class="notice-left">
+        <span class="badge-proto">⚡ 即時人氣連線</span>
+        <span class="notice-text">各分類即時同步目前最熱門現貨商品，支援<strong>任意商品即時搜尋</strong>、降價／特價通知驗證與手機主畫面安裝。</span>
+      </div>
+      <div class="notice-right">
+        <span class="live-dot"></span>
+        <span id="lastCheckedLabel">正在同步各大電商即時人氣與現貨…</span>
+        <button type="button" class="link-btn" id="openInstallBtn">📱 加入手機主畫面</button>
+        <button type="button" class="link-btn" id="openArchBtn">資料來源說明 ⓘ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 頂部主導覽列 -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" id="resetHomeBtn" aria-label="PriceRadar 比價雷達首頁">
+        <div class="brand-icon">
+          <img src="./assets/icon-192.png" alt="PriceRadar 比價雷達 LOGO" class="brand-logo-img" />
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">PriceRadar <small>比價雷達</small></span>
+          <span class="brand-sub">跨平台現貨比價・降價即時追</span>
+        </div>
+      </a>
+
+      <!-- 主搜尋列 -->
+      <form class="search-form" id="searchForm" role="search">
+        <div class="search-input-wrap">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M20 20L16.2 16.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="輸入商品名稱、品牌或型號，立即跨平台比價…"
+            autocomplete="off"
+          />
+          <button type="button" class="clear-search-btn hidden" id="clearSearchBtn" aria-label="清除搜尋">✕</button>
+        </div>
+        <button type="submit" class="search-submit-btn">立即比價</button>
+      </form>
+
+      <!-- 右側美化控制列（重新整理／追蹤／通知中心） -->
+      <div class="header-actions" role="toolbar" aria-label="快捷控制列">
+        <button type="button" class="action-pill action-refresh" id="verifyStockBtn" title="重新整理最新人氣與即時庫存" aria-label="重新整理最新人氣與即時庫存">
+          <span class="action-svg-wrap" id="verifyIcon" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </span>
+          <span class="action-label">更新</span>
+        </button>
+
+        <button type="button" class="action-pill action-watch" id="openWatchlistBtn" title="查看追蹤商品與降價設定" aria-label="追蹤清單">
+          <span class="action-svg-wrap" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19.5 12.572l-7.5 7.428l-7.5 -7.428a5 5 0 1 1 7.5 -6.566a5 5 0 1 1 7.5 6.572" />
+            </svg>
+          </span>
+          <span class="action-label">追蹤</span>
+          <span class="pill-badge watch-badge hidden" id="watchlistCount">0</span>
+        </button>
+
+        <button type="button" class="action-pill action-notif" id="openNotifBtn" title="降價與特價通知驗證中心" aria-label="通知中心">
+          <span class="action-svg-wrap" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+          </span>
+          <span class="action-label">通知</span>
+          <span class="pill-badge notif-badge hidden" id="notifCount">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 分類導覽列 -->
+    <div class="sub-header">
+      <div class="container sub-header-inner">
+        <nav class="category-tabs" id="categoryTabs" aria-label="商品分類"></nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- 手機版側邊欄遮罩 -->
+  <div class="sidebar-backdrop hidden" id="sidebarBackdrop"></div>
+
+  <!-- 主內容區域 -->
+  <main class="container main-layout" id="top">
+    <!-- 左側篩選欄 -->
+    <aside class="sidebar" id="filterSidebar" aria-label="條件篩選">
+      <div class="sidebar-header">
+        <h2>篩選條件</h2>
+        <div class="sidebar-header-actions">
+          <button type="button" class="text-btn" id="resetFiltersBtn">重設全部</button>
+          <button type="button" class="mobile-close-sidebar-btn" id="closeSidebarBtn" aria-label="關閉篩選">✕</button>
+        </div>
+      </div>
+
+      <!-- 購買與優惠篩選 -->
+      <div class="filter-group">
+        <h3>優惠與配送條件</h3>
+        <label class="check-row">
+          <input type="checkbox" id="filterSpecialDeal" />
+          <span>🔥 僅看限時特價中</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="filterFastShip" />
+          <span>⚡ 24h / 快速到貨</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="filterFreeShip" />
+          <span>📦 免運費賣場</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="filterOfficial" />
+          <span>🛡️ 官方直營 / 品牌旗艦</span>
+        </label>
+      </div>
+
+      <!-- 各大購物平台篩選 -->
+      <div class="filter-group">
+        <div class="filter-group-head">
+          <h3>各大購物網站</h3>
+          <button type="button" class="mini-link" id="toggleAllStoresBtn">取消全選</button>
+        </div>
+        <div class="store-filter-list" id="storeFilterList"></div>
+      </div>
+
+      <!-- 價格區間篩選 -->
+      <div class="filter-group">
+        <h3>價格區間 (NT$)</h3>
+        <div class="price-range-inputs">
+          <input type="number" id="minPriceInput" placeholder="最低價" min="0" step="100" />
+          <span class="dash">–</span>
+          <input type="number" id="maxPriceInput" placeholder="最高價" min="0" step="100" />
+        </div>
+        <div class="quick-price-chips">
+          <button type="button" class="price-chip" data-min="" data-max="3500">$3,500 以下</button>
+          <button type="button" class="price-chip" data-min="3500" data-max="10000">$3,500–$10,000</button>
+          <button type="button" class="price-chip" data-min="10000" data-max="">$10,000 以上</button>
+        </div>
+        <button type="button" class="btn-apply-price" id="applyPriceBtn">套用價格區間</button>
+      </div>
+
+      <!-- 降價通知快速入口卡 -->
+      <div class="sidebar-tip-card">
+        <div class="tip-title">🔔 降價 / 特價主動通知</div>
+        <p>點選任一商品即可設定目標低價或限時特價提醒，並可立即模擬驗證通知送達狀態。</p>
+        <button type="button" class="btn-sidebar-notif" id="sidebarOpenNotifBtn">前往通知驗證中心 →</button>
+      </div>
+    </aside>
+
+    <!-- 右側比價結果區 -->
+    <section class="results-section">
+      <!-- 跨平台任意關鍵字即時直達面板 -->
+      <div class="live-jump-panel hidden" id="liveJumpPanel">
+        <div class="live-jump-head">
+          <div>
+            <h3>🚀 跨 8 大購物網站即時比價「<span id="liveJumpKeyword"></span>」</h3>
+            <p>直接點擊前往各大購物網站查看最新現貨報價，或將此關鍵字加入降價追蹤：</p>
+          </div>
+          <div class="live-jump-actions">
+            <button type="button" class="btn-outline" id="trackKeywordBtn">🔔 追蹤此關鍵字特價</button>
+            <button type="button" class="btn-small-primary" id="openTop3LiveBtn">開啟前 3 大電商 ↗</button>
+          </div>
+        </div>
+        <div class="live-jump-grid" id="liveJumpGrid"></div>
+      </div>
+
+      <!-- 排序與檢視切換工具列 -->
+      <div class="results-toolbar">
+        <div class="toolbar-left">
+          <button type="button" class="mobile-filter-btn" id="mobileFilterBtn">☰ 篩選</button>
+          <div class="result-summary" id="resultSummary">載入中…</div>
+        </div>
+
+        <div class="toolbar-right">
+          <div class="sort-control">
+            <label for="sortSelect">排序：</label>
+            <select id="sortSelect" aria-label="排序方式">
+              <option value="popular_desc" selected>🔥 目前最有人氣（預設）</option>
+              <option value="price_asc">價格：由低到高</option>
+              <option value="price_desc">價格：由高到低</option>
+              <option value="savings_desc">價差省最多</option>
+              <option value="stores_desc">有貨通路最多</option>
+            </select>
+          </div>
+
+          <div class="view-switcher" role="group" aria-label="檢視模式">
+            <button type="button" class="view-btn active" data-view="cards" title="商品比價卡片牆">
+              <span>▦</span><span class="view-label-text">比價卡片</span>
+            </button>
+            <button type="button" class="view-btn" data-view="offers" title="全通路現貨列表">
+              <span>☰</span><span class="view-label-text">跨站直列</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 已啟用篩選標籤列 -->
+      <div class="active-filters-bar hidden" id="activeFiltersBar"></div>
+
+      <!-- 即時延伸搜尋提示條（如搜 iPad mini 8 自動補齊 iPad mini 熱門現貨） -->
+      <div class="fallback-hint-banner hidden" id="fallbackHintBanner"></div>
+
+      <!-- 商品比價呈現容器 -->
+      <div id="resultsContainer" class="results-grid"></div>
+    </section>
+  </main>
+
+  <!-- 頁尾 -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/icon-192.png" alt="PriceRadar Logo" class="footer-logo-img" />
+        <div>
+          <strong>PriceRadar 比價雷達（台灣跨平台商品比價模擬案）</strong>
+          <p>涵蓋 PChome 24h、momo購物網、蝦皮購物、Yahoo奇摩購物中心、博客來、樂天市場、酷澎 Coupang 與品牌官方商城。</p>
+        </div>
+      </div>
+      <div class="footer-note">
+        系統於背景自動排除已售完與下架賣場；實際結帳金額與即時庫存請以點擊導向後之各購物網站頁面為準。
+      </div>
+    </div>
+  </footer>
+
+  <!-- 商品跨平台詳細比價 Modal -->
+  <div class="modal-backdrop hidden" id="compareModal" role="dialog" aria-modal="true" aria-labelledby="modalProductTitle">
+    <div class="modal-dialog modal-large">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-category-badge" id="modalCategoryBadge">3C 耳機</span>
+          <h2 id="modalProductTitle">商品名稱</h2>
+        </div>
+        <button type="button" class="modal-close-btn" data-close-modal="compareModal" aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="modal-body" id="compareModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 追蹤清單與規則管理 Modal -->
+  <div class="modal-backdrop hidden" id="watchlistModal" role="dialog" aria-modal="true" aria-labelledby="watchlistModalTitle">
+    <div class="modal-dialog modal-medium">
+      <div class="modal-header">
+        <h2 id="watchlistModalTitle">♥ 追蹤商品與降價提醒規則</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="watchlistModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="watchlistModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 降價與特價提醒通知驗證中心 Modal -->
+  <div class="modal-backdrop hidden" id="notifModal" role="dialog" aria-modal="true" aria-labelledby="notifModalTitle">
+    <div class="modal-dialog modal-medium">
+      <div class="modal-header">
+        <h2 id="notifModalTitle">🔔 降價 / 特價提醒通知驗證中心</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="notifModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="notifModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 加入手機主畫面（PWA 圖示預覽與教學）Modal -->
+  <div class="modal-backdrop hidden" id="installModal" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
+    <div class="modal-dialog modal-medium">
+      <div class="modal-header">
+        <h2 id="installModalTitle">📱 加入手機主畫面（專屬一致圖示）</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="installModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="installModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 正式版系統架構說明 Modal -->
+  <div class="modal-backdrop hidden" id="archModal" role="dialog" aria-modal="true" aria-labelledby="archModalTitle">
+    <div class="modal-dialog modal-medium">
+      <div class="modal-header">
+        <h2 id="archModalTitle">⚙️ 如何升級為正式即時比價網站？</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="archModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body arch-body">
+        <p>目前畫面為<strong>純前端高擬真模擬案 v2</strong>，已完整具備寬容同義詞搜尋、跨 8 大平台導購、背景現貨過濾、降價／特價通知驗證引擎與 PWA 手機一致圖示。後續升級正式版只需接上後端：</p>
+        <div class="arch-step">
+          <div class="arch-num">1</div>
+          <div>
+            <h4>多平台即時資料抓取層</h4>
+            <p>串接 PChome 公開搜尋 API、各大聯盟行銷商品 Feed（通路王 / 聯盟網 / 蝦皮分潤）與定時排程爬蟲，即時同步售價、庫存與圖片。</p>
+          </div>
+        </div>
+        <div class="arch-step">
+          <div class="arch-num">2</div>
+          <div>
+            <h4>背景靜默現貨核驗機制</h4>
+            <p>定期檢查各商品頁結構化庫存狀態（<code>InStock</code> / <code>OutOfStock</code>）與 HTTP 狀態碼，缺貨或已售完自動於資料庫下架隱藏。</p>
+          </div>
+        </div>
+        <div class="arch-step">
+          <div class="arch-num">3</div>
+          <div>
+            <h4>伺服器端降價與特價推播（Web Push / LINE Notify）</h4>
+            <p>將目前前端已驗證完成的條件比對規則（低於目標價、特價降幅門檻）移至後端排程，命中即透過 Web Push 或 LINE 機器人主動推播到手機。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 頁內 Toast / 降價通知彈出容器 -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="./data.js?v=20261221-9"></script>
+  <script src="./app.js?v=20261221-9"></script>
+</body>
+</html>
