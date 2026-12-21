@@ -252,6 +252,7 @@
         ? `人氣榜同步 ${snap.generatedAt}（支援 9 大電商直達查價）`
         : "精選人氣與 9 大電商跨站比價模式";
       renderResults();
+      checkLivePriceAlerts(state.liveProducts);
       return;
     }
 
@@ -288,6 +289,7 @@
 
       el.lastCheckedLabel.textContent = `即時同步 ${state.lastUpdatedAt}（${srcSummary || "即時現貨驗證完成"}）`;
       renderResults();
+      checkLivePriceAlerts(state.liveProducts);
     } catch {
       if (seq !== state.requestSeq) return;
       state.isStaticHost = true;
@@ -881,6 +883,69 @@
     el.openNotifBtn.classList.toggle("has-unread", unread > 0);
   }
 
+  // 檢查追蹤商品的「真實即時售價」是否已低於或等於使用者設定的目標價
+  function checkLivePriceAlerts(productsPool) {
+    if (!Array.isArray(productsPool) || productsPool.length === 0) return 0;
+    let triggeredCount = 0;
+
+    for (const product of productsPool) {
+      const rule = state.alerts[product.id];
+      if (!rule || !rule.enableTarget || !rule.targetPrice) continue;
+      const inStockOffers = getInStockOffers(product);
+      if (inStockOffers.length === 0) continue;
+
+      const bestOffer = inStockOffers.reduce((a, b) => (a.price <= b.price ? a : b), inStockOffers[0]);
+      if (bestOffer.price <= rule.targetPrice) {
+        // 防重複洗版：同商品同目標價同即時價若已有紀錄則不重複發送
+        const dedupeKey = `${product.id}::${bestOffer.price}::${rule.targetPrice}`;
+        const alreadySent = state.notifications.some((n) => n.dedupeKey === dedupeKey);
+        if (alreadySent) continue;
+
+        const store = STORES[bestOffer.storeId] || STORES.pchome;
+        const nowStr = new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        const notif = {
+          id: "nf_real_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+          dedupeKey,
+          productId: product.id,
+          title: product.name,
+          image: product.image || "./assets/icon-192.png",
+          storeName: store.fullName,
+          storeColor: store.color,
+          oldPrice: product.msrp || bestOffer.price,
+          newPrice: bestOffer.price,
+          badge: "🎯 真實到價提醒",
+          summary: `${store.name} 目前即時現貨價 ${formatNT(bestOffer.price)}，已達您設定的目標價 ${formatNT(rule.targetPrice)}！`,
+          reasonText: `📉 即時售價 ${formatNT(bestOffer.price)} ≤ 目標價 ${formatNT(rule.targetPrice)}（真實命中）`,
+          url: bestOffer.url,
+          verifiedAt: nowStr,
+          deliveryChannel:
+            typeof Notification !== "undefined" && Notification.permission === "granted"
+              ? "系統推播 + 站內通知"
+              : "站內即時通知",
+          read: false
+        };
+
+        state.notifications.unshift(notif);
+        if (state.notifications.length > 30) state.notifications.length = 30;
+        saveNotifications();
+
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          try {
+            new Notification(`🎯 真實到價提醒｜${store.name}`, {
+              body: `${product.name} 現貨 ${formatNT(bestOffer.price)}（已達目標價 ${formatNT(rule.targetPrice)}）`,
+              icon: "./assets/icon-192.png"
+            });
+          } catch {
+            // ignore
+          }
+        }
+        showRichAlertToast(notif);
+        triggeredCount++;
+      }
+    }
+    return triggeredCount;
+  }
+
   function triggerPriceAlertVerification(product, customRule, mode = "auto") {
     const rule = customRule || state.alerts[product.id] || getDefaultRule(product);
     const inStockOffers = getInStockOffers(product);
@@ -1174,7 +1239,12 @@
       }
       persistProductTrack(newRule);
       renderResults();
-      showToast("✅ 已儲存追蹤規則（可點擊「模擬降價並驗證通知」測試）");
+      const realHits = checkLivePriceAlerts([product]);
+      if (realHits > 0) {
+        renderCompareModalContent(state.notifications[0]);
+      } else {
+        showToast("✅ 已儲存追蹤規則（可點擊「模擬降價並驗證通知」測試）");
+      }
     });
 
     document.getElementById("verifyAlertNowBtn").addEventListener("click", () => {

@@ -1,7 +1,7 @@
 /**
  * PriceRadar 比價雷達 — 輕量 Service Worker（支援 PWA 加入主畫面，網路優先避免舊快取）
  */
-const CACHE_NAME = "priceradar-v9";
+const CACHE_NAME = "priceradar-v10";
 const ASSETS = [
   "./",
   "./index.html",
