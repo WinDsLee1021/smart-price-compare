@@ -1162,7 +1162,7 @@
               </label>
               <div class="alert-input-row">
                 <span>低於 NT$</span>
-                <input type="number" id="alertTargetInput" value="${rule.targetPrice}" min="50" step="50" />
+                <input type="number" id="alertTargetInput" value="${rule.targetPrice}" min="1" step="1" />
               </div>
             </div>
 
