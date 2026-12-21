@@ -20,25 +20,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261221-11" />
+  <link rel="stylesheet" href="./styles.css?v=20261221-12" />
 </head>
 <body>
-  <!-- 頂部系統狀態列 -->
-  <div class="top-notice-bar">
-    <div class="container top-notice-inner">
-      <div class="notice-left">
-        <span class="badge-proto">⚡ 即時人氣連線</span>
-        <span class="notice-text">各分類即時同步目前最熱門現貨商品，支援<strong>任意商品即時搜尋</strong>、降價／特價通知驗證與手機主畫面安裝。</span>
-      </div>
-      <div class="notice-right">
-        <span class="live-dot"></span>
-        <span id="lastCheckedLabel">正在同步各大電商即時人氣與現貨…</span>
-        <button type="button" class="link-btn" id="openInstallBtn">📱 加入手機主畫面</button>
-        <button type="button" class="link-btn" id="openArchBtn">資料來源說明 ⓘ</button>
-      </div>
-    </div>
-  </div>
-
   <!-- 頂部主導覽列 -->
   <header class="site-header">
     <div class="container header-inner">
@@ -292,55 +276,10 @@
     </div>
   </div>
 
-  <!-- 加入手機主畫面（PWA 圖示預覽與教學）Modal -->
-  <div class="modal-backdrop hidden" id="installModal" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
-    <div class="modal-dialog modal-medium">
-      <div class="modal-header">
-        <h2 id="installModalTitle">📱 加入手機主畫面（專屬一致圖示）</h2>
-        <button type="button" class="modal-close-btn" data-close-modal="installModal" aria-label="關閉">✕</button>
-      </div>
-      <div class="modal-body" id="installModalBody"></div>
-    </div>
-  </div>
-
-  <!-- 正式版系統架構說明 Modal -->
-  <div class="modal-backdrop hidden" id="archModal" role="dialog" aria-modal="true" aria-labelledby="archModalTitle">
-    <div class="modal-dialog modal-medium">
-      <div class="modal-header">
-        <h2 id="archModalTitle">⚙️ 如何升級為正式即時比價網站？</h2>
-        <button type="button" class="modal-close-btn" data-close-modal="archModal" aria-label="關閉">✕</button>
-      </div>
-      <div class="modal-body arch-body">
-        <p>目前畫面為<strong>純前端高擬真模擬案 v2</strong>，已完整具備寬容同義詞搜尋、跨 8 大平台導購、背景現貨過濾、降價／特價通知驗證引擎與 PWA 手機一致圖示。後續升級正式版只需接上後端：</p>
-        <div class="arch-step">
-          <div class="arch-num">1</div>
-          <div>
-            <h4>多平台即時資料抓取層</h4>
-            <p>串接 PChome 公開搜尋 API、各大聯盟行銷商品 Feed（通路王 / 聯盟網 / 蝦皮分潤）與定時排程爬蟲，即時同步售價、庫存與圖片。</p>
-          </div>
-        </div>
-        <div class="arch-step">
-          <div class="arch-num">2</div>
-          <div>
-            <h4>背景靜默現貨核驗機制</h4>
-            <p>定期檢查各商品頁結構化庫存狀態（<code>InStock</code> / <code>OutOfStock</code>）與 HTTP 狀態碼，缺貨或已售完自動於資料庫下架隱藏。</p>
-          </div>
-        </div>
-        <div class="arch-step">
-          <div class="arch-num">3</div>
-          <div>
-            <h4>伺服器端降價與特價推播（Web Push / LINE Notify）</h4>
-            <p>將目前前端已驗證完成的條件比對規則（低於目標價、特價降幅門檻）移至後端排程，命中即透過 Web Push 或 LINE 機器人主動推播到手機。</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- 頁內 Toast / 降價通知彈出容器 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./data.js?v=20261221-11"></script>
-  <script src="./app.js?v=20261221-11"></script>
+  <script src="./data.js?v=20261221-12"></script>
+  <script src="./app.js?v=20261221-12"></script>
 </body>
 </html>

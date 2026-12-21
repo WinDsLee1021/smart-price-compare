@@ -15,14 +15,14 @@
   const ALERTS_KEY = "priceradar_alerts_v3";
   const NOTIFS_KEY = "priceradar_notifs_v3";
   const KEYWORD_WATCH_KEY = "priceradar_kw_watch_v3";
+  const CLOUD_API_BASE = "https://priceradar-api.iamlee1021.workers.dev";
+  const IS_LOCALHOST =
+    location.hostname === "localhost" || location.hostname === "127.0.0.1";
 
   const state = {
     query: "",
     category: "全部商品",
     liveMode: true,
-    isStaticHost:
-      location.protocol === "file:" ||
-      location.hostname.endsWith(".github.io"),
     snapshotData: null,
     loading: false,
     liveProducts: [],
@@ -75,7 +75,6 @@
     openTop3LiveBtn: document.getElementById("openTop3LiveBtn"),
     trackKeywordBtn: document.getElementById("trackKeywordBtn"),
     verifyStockBtn: document.getElementById("verifyStockBtn"),
-    lastCheckedLabel: document.getElementById("lastCheckedLabel"),
     watchlistCount: document.getElementById("watchlistCount"),
     openWatchlistBtn: document.getElementById("openWatchlistBtn"),
     notifCount: document.getElementById("notifCount"),
@@ -89,11 +88,6 @@
     watchlistModalBody: document.getElementById("watchlistModalBody"),
     notifModal: document.getElementById("notifModal"),
     notifModalBody: document.getElementById("notifModalBody"),
-    installModal: document.getElementById("installModal"),
-    installModalBody: document.getElementById("installModalBody"),
-    openInstallBtn: document.getElementById("openInstallBtn"),
-    archModal: document.getElementById("archModal"),
-    openArchBtn: document.getElementById("openArchBtn"),
     filterSidebar: document.getElementById("filterSidebar"),
     sidebarBackdrop: document.getElementById("sidebarBackdrop"),
     mobileFilterBtn: document.getElementById("mobileFilterBtn"),
@@ -171,15 +165,15 @@
   }
 
   function openModal(modalEl) {
-    [el.compareModal, el.watchlistModal, el.notifModal, el.installModal, el.archModal].forEach((m) => {
+    [el.compareModal, el.watchlistModal, el.notifModal].forEach((m) => {
       if (m && m !== modalEl) m.classList.add("hidden");
     });
-    modalEl.classList.remove("hidden");
+    if (modalEl) modalEl.classList.remove("hidden");
     document.body.style.overflow = "hidden";
   }
 
   function closeAllModals() {
-    [el.compareModal, el.watchlistModal, el.notifModal, el.installModal, el.archModal].forEach((m) => {
+    [el.compareModal, el.watchlistModal, el.notifModal].forEach((m) => {
       if (m) m.classList.add("hidden");
     });
     document.body.style.overflow = "";
@@ -241,24 +235,12 @@
     const isSearch = Boolean(q);
     renderLiveJumpPanel();
 
-    // 若部署於 GitHub Pages 等純靜態主機，直接載入最新人氣快照 + 寬容搜尋（零 404 錯誤）
-    if (state.isStaticHost) {
-      const snap = await loadStaticSnapshot();
-      if (seq !== state.requestSeq) return;
-      state.liveMode = false;
-      state.liveProducts = searchStaticSnapshot(snap, q, state.category);
-      state.loading = false;
-      el.lastCheckedLabel.textContent = snap && snap.generatedAt
-        ? `人氣榜同步 ${snap.generatedAt}（支援 9 大電商直達查價）`
-        : "精選人氣與 9 大電商跨站比價模式";
-      renderResults();
-      checkLivePriceAlerts(state.liveProducts);
-      return;
-    }
-
-    const endpoint = isSearch
+    const apiPath = isSearch
       ? `/api/search?q=${encodeURIComponent(q)}&refresh=${refresh ? 1 : 0}`
       : `/api/category?name=${encodeURIComponent(state.category)}&refresh=${refresh ? 1 : 0}`;
+
+    // 本機優先連 server.py，GitHub Pages / 手機公開網域直接連 Cloudflare Workers 雲端即時 API
+    const apiBase = IS_LOCALHOST ? "" : CLOUD_API_BASE;
 
     renderLoadingSkeleton(
       isSearch
@@ -266,10 +248,25 @@
         : `正在更新「${state.category}」目前最有人氣商品`
     );
 
-    try {
-      const resp = await fetch(endpoint, { cache: "no-store" });
+    const tryFetchApi = async (base) => {
+      const resp = await fetch(`${base}${apiPath}`, { cache: "no-store" });
       if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const data = await resp.json();
+      return resp.json();
+    };
+
+    try {
+      let data;
+      try {
+        data = await tryFetchApi(apiBase);
+      } catch {
+        // 若本機未跑 server.py，自動無縫切換至雲端 Workers 即時 API
+        if (IS_LOCALHOST) {
+          data = await tryFetchApi(CLOUD_API_BASE);
+        } else {
+          throw new Error("Cloud API failed");
+        }
+      }
+
       if (seq !== state.requestSeq) return;
 
       state.liveMode = true;
@@ -279,28 +276,17 @@
       state.lastUpdatedAt = data.updatedAt || new Date().toLocaleTimeString("zh-TW");
       state.loading = false;
 
-      const srcSummary = [
-        state.lastSources.pchome ? `PChome ${state.lastSources.pchome}` : "",
-        state.lastSources.yahoo ? `Yahoo ${state.lastSources.yahoo}` : "",
-        state.lastSources.etmall ? `東森 ${state.lastSources.etmall}` : ""
-      ]
-        .filter(Boolean)
-        .join("・");
-
-      el.lastCheckedLabel.textContent = `即時同步 ${state.lastUpdatedAt}（${srcSummary || "即時現貨驗證完成"}）`;
       renderResults();
       checkLivePriceAlerts(state.liveProducts);
     } catch {
       if (seq !== state.requestSeq) return;
-      state.isStaticHost = true;
+      // 僅在完全離線時平滑降級為本機快照備援
       const snap = await loadStaticSnapshot();
       state.liveMode = false;
       state.liveProducts = searchStaticSnapshot(snap, q, state.category);
       state.loading = false;
-      el.lastCheckedLabel.textContent = snap && snap.generatedAt
-        ? `人氣榜同步 ${snap.generatedAt}（支援 9 大電商直達查價）`
-        : "精選人氣與 9 大電商跨站比價模式";
       renderResults();
+      checkLivePriceAlerts(state.liveProducts);
     }
   }
 
@@ -1839,17 +1825,17 @@
       setMobileSidebar(false);
       openNotifModal();
     });
-    el.openInstallBtn.addEventListener("click", openInstallModal);
-    el.openArchBtn.addEventListener("click", () => openModal(el.archModal));
 
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
       btn.addEventListener("click", closeAllModals);
     });
 
-    [el.compareModal, el.watchlistModal, el.notifModal, el.installModal, el.archModal].forEach((backdrop) => {
-      backdrop.addEventListener("click", (e) => {
-        if (e.target === backdrop) closeAllModals();
-      });
+    [el.compareModal, el.watchlistModal, el.notifModal].forEach((backdrop) => {
+      if (backdrop) {
+        backdrop.addEventListener("click", (e) => {
+          if (e.target === backdrop) closeAllModals();
+        });
+      }
     });
 
     el.watchlistModalBody.addEventListener("click", (e) => {
