@@ -1,7 +1,14 @@
 /**
- * PriceRadar 比價雷達 — Cloudflare Workers 雲端即時跨平台比價 API
- * 支援 PChome 24h（含即時庫存 Qty/ButtonType 核驗）、Yahoo 奇摩購物中心、東森購物 ETmall
- * 讓 GitHub Pages 公開版與手機端也能享有與本機完全一致的任意商品即時搜尋與人氣排行。
+ * PriceRadar 比價雷達 — Cloudflare Workers 雲端即時跨平台比價 API（v4 精準核對＋5大即時平台版）
+ * 即時自動抓價與現貨驗證平台：
+ *   1. PChome 24h 購物（v4.3 + 即時 ButtonType/Qty 庫存核驗）
+ *   2. Yahoo 奇摩購物中心（ec_has_stock / ec_shelf_status 核驗 + 連結商品 ID 一致性檢查）
+ *   3. 東森購物 ETmall（online && haveStocks && purchasable 核驗）
+ *   4. 誠品線上 Eslite（Athena v2 API + status === "add_to_shopping_cart" 現貨核驗）
+ *   5. 家樂福線上購物 Carrefour（hot-recommend-item + add-to-cart 現貨核驗）
+ * 嚴格歸戶防錯：
+ *   - 絕不合併同一平台的兩個不同 SKU
+ *   - 跨平台合併必須型號、容量、入數完全一致且價差合理，徹底杜絕標題與連結不符
  */
 
 const UA_HEADERS = {
@@ -17,14 +24,14 @@ const CORS_HEADERS = {
 };
 
 const CATEGORY_RANK_SOURCES = {
-  "全部商品": { pchome_cates: ["DY", "DM", "DC", "DA"], yahoo_query: "" },
-  "手機平板": { pchome_cates: ["DYAJ", "DYAM"], yahoo_query: "手機" },
-  "3C 耳機": { pchome_cates: ["DYAQ"], yahoo_query: "耳機" },
-  "電玩主機": { pchome_cates: ["DGBJ"], yahoo_query: "電玩主機" },
-  "生活家電": { pchome_cates: ["DM", "DMAB"], yahoo_query: "家電" },
-  "廚房家電": { pchome_cates: ["DMAG"], yahoo_query: "廚房電器" },
-  "電腦周邊": { pchome_cates: ["DCAN", "DC"], yahoo_query: "電腦周邊" },
-  "日用生活": { pchome_cates: ["DA", "DAAK"], yahoo_query: "日用品" },
+  "全部商品": { pchome_cates: ["DY", "DM", "DC", "DA"], yahoo_query: "", extra_query: "人氣熱銷" },
+  "手機平板": { pchome_cates: ["DYAJ", "DYAM"], yahoo_query: "手機", extra_query: "手機 平板" },
+  "3C 耳機": { pchome_cates: ["DYAQ"], yahoo_query: "耳機", extra_query: "藍牙耳機" },
+  "電玩主機": { pchome_cates: ["DGBJ"], yahoo_query: "電玩主機", extra_query: "Switch PS5" },
+  "生活家電": { pchome_cates: ["DM", "DMAB"], yahoo_query: "家電", extra_query: "除濕機 吹風機" },
+  "廚房家電": { pchome_cates: ["DMAG"], yahoo_query: "廚房電器", extra_query: "廚房家電" },
+  "電腦周邊": { pchome_cates: ["DCAN", "DC"], yahoo_query: "電腦周邊", extra_query: "滑鼠 鍵盤" },
+  "日用生活": { pchome_cates: ["DA", "DAAK"], yahoo_query: "日用品", extra_query: "日用品 衛生紙" },
 };
 
 const ACCESSORY_WORDS = [
@@ -35,6 +42,16 @@ const ACCESSORY_WORDS = [
   "空壓殼", "手把套", "類比套", "貼膜", "防窺片", "類紙膜", "觸控筆套",
 ];
 
+function decodeHtmlEntities(str) {
+  return String(str || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
+}
+
 function isAccessoryTitle(title, query) {
   const qLow = (query || "").toLowerCase();
   if (ACCESSORY_WORDS.some((w) => qLow.includes(w))) return false;
@@ -42,7 +59,7 @@ function isAccessoryTitle(title, query) {
 }
 
 function cleanModelKeyword(title, fallbackKw) {
-  let cleaned = (title || "")
+  const cleaned = (title || "")
     .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*\)|（[^）]*）/g, " ")
     .replace(/(官方旗艦館?|台灣公司貨|公司貨|快速到貨|現貨|免運|贈.+|送.+|超值組|特價|限量|活動)/g, " ");
   const parts = cleaned.split(/\s+/).filter((p) => p.length >= 2);
@@ -73,6 +90,7 @@ async function fetchWithTimeout(url, ms = 7500) {
   }
 }
 
+// ============ 1. PChome 24h ============
 async function normalizePchomeProds(rawProds, limit, sourceLabel) {
   const filtered = (rawProds || []).filter((p) => {
     const nm = String(p.Name || "");
@@ -148,7 +166,7 @@ async function normalizePchomeProds(rawProds, limit, sourceLabel) {
   return items;
 }
 
-async function fetchPchomeSearch(keyword, limit = 12) {
+async function fetchPchomeSearch(keyword, limit = 10) {
   try {
     const url = `https://ecshweb.pchome.com.tw/search/v4.3/all/results?q=${encodeURIComponent(keyword)}&page=1&sort=sale/dc`;
     const r = await fetchWithTimeout(url, 7000);
@@ -160,7 +178,7 @@ async function fetchPchomeSearch(keyword, limit = 12) {
   }
 }
 
-async function fetchPchomeCategoryRank(cateid, limit = 8) {
+async function fetchPchomeCategoryRank(cateid, limit = 7) {
   try {
     const url = `https://ecshweb.pchome.com.tw/search/v4.3/all/results?cateid=${encodeURIComponent(cateid)}&page=1&sort=sale/dc`;
     const r = await fetchWithTimeout(url, 7000);
@@ -172,6 +190,7 @@ async function fetchPchomeCategoryRank(cateid, limit = 8) {
   }
 }
 
+// ============ 2. Yahoo 奇摩購物中心 ============
 function extractBalancedJson(str, startIdx) {
   let depth = 0;
   let inStr = false;
@@ -244,8 +263,12 @@ async function fetchYahoo(keyword, limit = 10, sortSales = false) {
       const price = Math.round(Number(foundObj.ec_price || 0));
       if (price <= 0) continue;
       const origin = Math.max(Math.round(Number(foundObj.ec_listprice || foundObj.ec_origin_price || price)), price);
-      const title = String(foundObj.ec_title || "").trim();
-      const itemUrl = String(foundObj.ec_item_url || `https://tw.buy.yahoo.com/gdsale/gdsale.asp?gdid=${pid}`);
+      const title = decodeHtmlEntities(foundObj.ec_title || "");
+      // 嚴格核對連結 ID 必須與 ec_productid 一致
+      let itemUrl = String(foundObj.ec_item_url || "");
+      if (!itemUrl || !itemUrl.includes(pid)) {
+        itemUrl = `https://tw.buy.yahoo.com/gdsale/gdsale.asp?gdid=${pid}`;
+      }
 
       let img = String(foundObj.ec_image || "");
       if (!img && Array.isArray(foundObj.ec_multi_images) && foundObj.ec_multi_images.length > 0) {
@@ -287,7 +310,8 @@ async function fetchYahoo(keyword, limit = 10, sortSales = false) {
   return items;
 }
 
-async function fetchEtmall(keyword, limit = 10) {
+// ============ 3. 東森購物 ETmall ============
+async function fetchEtmall(keyword, limit = 8) {
   const items = [];
   try {
     const url = `https://www.etmall.com.tw/Search/Get?keyword=${encodeURIComponent(keyword)}&page=0&pageSize=${Math.max(limit * 2, 16)}`;
@@ -305,8 +329,7 @@ async function fetchEtmall(keyword, limit = 10) {
       const pid = String(p.id || "");
       let img = String(p.imageUrl || "");
       if (img.startsWith("//")) img = "https:" + img;
-      const link = String(p.pageLink || `/i/${pid}`);
-      const fullUrl = link.startsWith("/") ? `https://www.etmall.com.tw${link}` : link;
+      const fullUrl = `https://www.etmall.com.tw/i/${pid}`;
       const tags = Array.isArray(p.productTags) ? p.productTags : [];
       const isFast = tags.includes("速");
 
@@ -314,7 +337,7 @@ async function fetchEtmall(keyword, limit = 10) {
         id: `etmall-${pid}`,
         storeId: "etmall",
         seller: "東森購物 ETmall 直營",
-        name: String(p.title || "").trim(),
+        name: decodeHtmlEntities(p.title || ""),
         specs: String(p.formName || "").trim() || "東森購物即時在售現貨",
         price,
         originPrice: origin,
@@ -341,13 +364,199 @@ async function fetchEtmall(keyword, limit = 10) {
   return items;
 }
 
-function extractMatchKey(name) {
-  const s = (name || "")
+// ============ 4. 誠品線上 Eslite（新增即時平台） ============
+async function fetchEslite(keyword, limit = 8) {
+  const items = [];
+  try {
+    const url = `https://athena.eslite.com/api/v2/search?q=${encodeURIComponent(keyword)}&final_price=0,&sort=_weight_+desc&size=${Math.max(limit * 2, 16)}&start=0`;
+    const r = await fetchWithTimeout(url, 7000);
+    if (!r.ok) return [];
+    const data = await r.json();
+    const hits = (data.hits && data.hits.hit) || [];
+
+    for (let idx = 0; idx < hits.length; idx++) {
+      const h = hits[idx];
+      const f = h.fields || {};
+      // 僅保留非電子書且可立即加入購物車（現貨）之實體商品
+      if (f.is_ebook) continue;
+      if (f.status !== "add_to_shopping_cart") continue;
+      const price = Math.round(Number(f.final_price || 0));
+      if (price <= 0) continue;
+      const origin = Math.max(Math.round(Number(f.mprice || price)), price);
+      const pid = String(h.id || "");
+      const photo = String(f.product_photo_url || "");
+      const img = photo.startsWith("/") ? `https://s.eslite.com${photo}` : photo;
+      const fullUrl = String(f.url || `https://www.eslite.com/product/${pid}`);
+      const desc = String(f.description || "").replace(/\s+/g, " ").trim().slice(0, 72);
+
+      items.push({
+        id: `eslite-${pid}`,
+        storeId: "eslite",
+        seller: "誠品線上 Eslite 直營",
+        name: decodeHtmlEntities(f.name || ""),
+        specs: desc || "誠品線上即時現貨供應",
+        price,
+        originPrice: origin,
+        shipping: price >= 1000 ? 0 : 60,
+        cashback: Math.round(price * 0.01),
+        fastShip: false,
+        official: true,
+        isSpecialDeal: origin > price && (origin - price) / Math.max(origin, 1) >= 0.05,
+        stockStatus: "in_stock",
+        stockNote: "誠品線上現貨（可立即加入購物車）",
+        verifiedMinutesAgo: 0,
+        image: img,
+        url: fullUrl,
+        rating: 0,
+        reviewCount: 0,
+        popularityRank: idx + 1,
+        sourceQuery: keyword,
+      });
+      if (items.length >= limit) break;
+    }
+  } catch {
+    // ignore eslite timeout
+  }
+  return items;
+}
+
+// ============ 5. 家樂福線上購物 Carrefour（新增即時平台） ============
+async function fetchCarrefour(keyword, limit = 8) {
+  const items = [];
+  try {
+    const url = `https://online.carrefour.com.tw/zh/search/?q=${encodeURIComponent(keyword)}`;
+    const r = await fetchWithTimeout(url, 8000);
+    if (!r.ok) return [];
+    const html = await r.text();
+    const blocks = html.split('class="hot-recommend-item');
+
+    for (let idx = 1; idx < blocks.length; idx++) {
+      const blk = blocks[idx].slice(0, 4800);
+      // 僅保留確認有「加入購物車」按鈕的現貨商品
+      if (!blk.includes("add-to-cart")) continue;
+
+      const pidM = blk.match(/data-likepid="([^"]+)"/);
+      const nameM = blk.match(/data-name="([^"]+)"/);
+      const priceM = blk.match(/data-price="([\d.]+)"/);
+      const baseM = blk.match(/data-baseprice="([\d.]+)"/);
+      const brandM = blk.match(/data-brand="([^"]*)"/);
+      const hrefM = blk.match(/class="commodity-desc"[\s\S]{0,250}?<a[^>]+href="([^"]+)"/);
+      const imgM = blk.match(/class="m_lazyload"[^>]+src="([^"]+)"/);
+
+      if (!pidM || !nameM || !priceM || !hrefM) continue;
+      const pid = pidM[1];
+      const name = decodeHtmlEntities(nameM[1]);
+      const price = Math.round(Number(priceM[1] || 0));
+      if (!name || price <= 0) continue;
+      const origin = Math.max(Math.round(Number((baseM && baseM[1]) || price)), price);
+      const href = hrefM[1];
+      const fullUrl = href.startsWith("http") ? href : `https://online.carrefour.com.tw${href}`;
+      const img = imgM ? decodeHtmlEntities(imgM[1]) : "";
+      const brand = brandM ? decodeHtmlEntities(brandM[1]) : "";
+
+      items.push({
+        id: `carrefour-${pid}`,
+        storeId: "carrefour",
+        seller: brand ? `家樂福線上｜${brand}` : "家樂福線上購物直營",
+        name,
+        specs: brand ? `${brand}｜家樂福線上現貨直出` : "家樂福線上購物即時現貨",
+        price,
+        originPrice: origin,
+        shipping: price >= 800 ? 0 : 100,
+        cashback: Math.round(price * 0.01),
+        fastShip: true,
+        official: true,
+        isSpecialDeal: origin > price && (origin - price) / Math.max(origin, 1) >= 0.05,
+        stockStatus: "in_stock",
+        stockNote: "家樂福現貨（可立即加入購物車）",
+        verifiedMinutesAgo: 0,
+        image: img,
+        url: fullUrl,
+        rating: 0,
+        reviewCount: 0,
+        popularityRank: idx,
+        sourceQuery: keyword,
+      });
+      if (items.length >= limit) break;
+    }
+  } catch {
+    // ignore carrefour timeout
+  }
+  return items;
+}
+
+// ============ 嚴格精準跨平台歸戶（杜絕商品名稱與連結不匹配） ============
+function extractSpecsFingerprint(name) {
+  const low = (name || "").toLowerCase();
+  // 型號碼（含英數字混合，如 kz-wa06k, ms-af2581, q2672a, hd16, h50, na110）
+  const models = new Set(
+    (low.match(/\b[a-z]{1,6}[-_]?[0-9]{2,6}[a-z0-9\-]*\b|\b[0-9]{2,4}[a-z]{1,4}\b/g) || []).filter(
+      (m) => !/^(100|110|220)v$|^\d+(w|ml|cc|kg|cm|mm|gb|tb|g|l|入|包|抽|件|組|顆)$/.test(m)
+    )
+  );
+  // 明確規格（容量 / 儲存空間 / 入數）
+  const packM = low.match(/(\d+)\s*(入|包|抽|件組?|瓶|盒|罐|顆|片|組)/g) || [];
+  const capM = low.match(/(\d+(?:\.\d+)?)\s*(gb|tb|g|l|ml|cc|吋)/g) || [];
+  const packs = new Set(packM.map((x) => x.replace(/\s+/g, "")));
+  const caps = new Set(capM.map((x) => x.replace(/\s+/g, "")));
+
+  const cleaned = low
     .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*\)|（[^）]*）/g, " ")
-    .replace(/(官方旗艦館?|台灣公司貨|公司貨|快速到貨|現貨|免運|贈.+|送.+|超值組|特價|限量|活動|直營|全新)/g, " ");
-  const tokens = (s.toLowerCase().match(/[a-z0-9]+|[\u4e00-\u9fff]{2,}/g) || []);
-  const stop = new Set(["黑色", "白色", "灰色", "銀色", "藍色", "紅色", "粉色", "金色", "台灣", "原廠", "保固"]);
-  return tokens.filter((t) => !stop.has(t)).slice(0, 4).join("-");
+    .replace(/(官方旗艦館?|台灣公司貨|公司貨|快速到貨|現貨|免運|贈.+|送.+|超值組|特價|限量|活動|直營|全新|熱銷)/g, " ");
+  const coreTokens = new Set(
+    (cleaned.match(/[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}/g) || []).filter(
+      (t) => !["黑色", "白色", "灰色", "銀色", "藍色", "紅色", "粉色", "金色", "台灣", "原廠", "保固"].includes(t)
+    )
+  );
+
+  return { models, packs, caps, coreTokens };
+}
+
+function setsHaveConflict(setA, setB) {
+  if (setA.size === 0 || setB.size === 0) return false;
+  for (const v of setA) {
+    if (setB.has(v)) return false;
+  }
+  return true;
+}
+
+function canStrictlyMerge(group, offer) {
+  // 1. 絕不合併同一平台的兩個商品（確保不同規格/入數各自獨立成卡）
+  if (group.offers.some((x) => x.storeId === offer.storeId)) return false;
+
+  // 2. 價差必須在合理跨站範圍（0.72x ~ 1.38x）
+  const basePrice = group.offers[0].price;
+  if (offer.price < basePrice * 0.72 || offer.price > basePrice * 1.38) return false;
+
+  const fpA = group._fp;
+  const fpB = offer._fp;
+
+  // 3. 入數與容量／儲存空間絕不可衝突（例如 1入 vs 2入、128G vs 256G、4.5L vs 5.5L）
+  if (setsHaveConflict(fpA.packs, fpB.packs)) return false;
+  if (setsHaveConflict(fpA.caps, fpB.caps)) return false;
+  if (fpA.packs.size !== fpB.packs.size && (fpA.packs.size > 0 || fpB.packs.size > 0)) return false;
+
+  // 4. 若雙方皆有明確型號碼，必須精確命中同一型號
+  if (fpA.models.size > 0 && fpB.models.size > 0) {
+    let sharedModel = false;
+    for (const m of fpA.models) {
+      if (fpB.models.has(m)) {
+        sharedModel = true;
+        break;
+      }
+    }
+    if (!sharedModel) return false;
+  } else {
+    // 若無型號碼，需要極高核心詞重疊度 (>= 0.65)
+    let inter = 0;
+    for (const t of fpA.coreTokens) {
+      if (fpB.coreTokens.has(t)) inter++;
+    }
+    const union = fpA.coreTokens.size + fpB.coreTokens.size - inter;
+    if (union === 0 || inter / union < 0.65) return false;
+  }
+
+  return true;
 }
 
 function groupOffersIntoProducts(rawOffers, query, categoryHint = null) {
@@ -355,26 +564,19 @@ function groupOffersIntoProducts(rawOffers, query, categoryHint = null) {
   const pool = nonAcc.length >= 4 ? nonAcc : rawOffers;
 
   const groups = [];
-  const keyIndex = new Map();
-
-  for (const offer of pool) {
-    const mkey = extractMatchKey(offer.name);
+  for (const rawOffer of pool) {
+    const offer = { ...rawOffer, _fp: extractSpecsFingerprint(rawOffer.name) };
     let placed = false;
 
-    if (mkey && mkey.length >= 5 && keyIndex.has(mkey)) {
-      const g = groups[keyIndex.get(mkey)];
-      const minG = Math.min(...g.offers.map((x) => x.price));
-      if (offer.price >= 0.45 * minG && offer.price <= 2.2 * minG) {
-        if (!g.offers.some((x) => x.url === offer.url)) {
-          g.offers.push(offer);
-          placed = true;
-        }
+    for (const g of groups) {
+      if (canStrictlyMerge(g, offer)) {
+        g.offers.push(offer);
+        placed = true;
+        break;
       }
     }
 
     if (!placed) {
-      const idx = groups.length;
-      if (mkey && mkey.length >= 5) keyIndex.set(mkey, idx);
       const cat = categoryHint && categoryHint !== "全部商品" ? categoryHint : guessCategory(offer.name);
       const cleanKw = cleanModelKeyword(offer.name, query);
       groups.push({
@@ -392,6 +594,7 @@ function groupOffersIntoProducts(rawOffers, query, categoryHint = null) {
         rating: offer.rating,
         reviewCount: offer.reviewCount,
         offers: [offer],
+        _fp: offer._fp,
         isLive: true,
       });
     }
@@ -400,13 +603,14 @@ function groupOffersIntoProducts(rawOffers, query, categoryHint = null) {
   return groups.map((g) => {
     g.offers.sort((a, b) => a.price - b.price);
     const bestOffer = g.offers[0];
+    // 關鍵防錯：卡片主標題與主圖永遠對齊最便宜的那筆報價，確保點進去 100% 吻合
+    g.name = bestOffer.name;
+    g.specs = bestOffer.specs;
+    if (bestOffer.image) g.image = bestOffer.image;
+
     const bestPrice = bestOffer.price;
     const msrp = Math.max(...g.offers.map((o) => o.originPrice), bestPrice);
     g.msrp = msrp;
-    if (!g.image) {
-      const withImg = g.offers.find((o) => o.image);
-      if (withImg) g.image = withImg.image;
-    }
     if (msrp > bestPrice) {
       g.isSpecialDeal = true;
       const pct = Math.round(((msrp - bestPrice) / msrp) * 100);
@@ -419,7 +623,11 @@ function groupOffersIntoProducts(rawOffers, query, categoryHint = null) {
     const baseHigh = Math.max(msrp, Math.round(bestPrice * 1.06));
     const step = (baseHigh - bestPrice) / 6;
     g.history90d = [0, 1, 2, 3, 4, 5].map((i) => Math.round((baseHigh - step * i) / 10) * 10).concat([bestPrice]);
-    g.popularityScore += (g.offers.length - 1) * 12;
+    g.popularityScore += (g.offers.length - 1) * 14;
+
+    // 清理內部指紋欄位再回傳 JSON
+    delete g._fp;
+    g.offers = g.offers.map(({ _fp, ...rest }) => rest);
     return g;
   });
 }
@@ -437,17 +645,19 @@ function taipeiTimeStr() {
 async function handleCategory(catName) {
   const validCat = CATEGORY_RANK_SOURCES[catName] ? catName : "全部商品";
   const cfg = CATEGORY_RANK_SOURCES[validCat];
-  const perCateLim = cfg.pchome_cates.length >= 3 ? 5 : 8;
+  const perCateLim = cfg.pchome_cates.length >= 3 ? 4 : 7;
 
   const tasks = [
     ...cfg.pchome_cates.map((cid) => fetchPchomeCategoryRank(cid, perCateLim).then((arr) => ({ sid: "pchome", arr }))),
-    fetchYahoo(cfg.yahoo_query, validCat === "全部商品" ? 14 : 10, true).then((arr) => ({ sid: "yahoo", arr })),
-    fetchEtmall(cfg.yahoo_query || "熱銷", 8).then((arr) => ({ sid: "etmall", arr })),
+    fetchYahoo(cfg.yahoo_query, validCat === "全部商品" ? 10 : 8, true).then((arr) => ({ sid: "yahoo", arr })),
+    fetchEtmall(cfg.yahoo_query || "熱銷", 6).then((arr) => ({ sid: "etmall", arr })),
+    fetchEslite(cfg.extra_query, 6).then((arr) => ({ sid: "eslite", arr })),
+    fetchCarrefour(cfg.yahoo_query || "日用品", 6).then((arr) => ({ sid: "carrefour", arr })),
   ];
 
   const settled = await Promise.all(tasks);
   const allRaw = [];
-  const sources = { pchome: 0, yahoo: 0, etmall: 0 };
+  const sources = { pchome: 0, yahoo: 0, etmall: 0, eslite: 0, carrefour: 0 };
   for (const r of settled) {
     sources[r.sid] = (sources[r.sid] || 0) + r.arr.length;
     allRaw.push(...r.arr);
@@ -455,7 +665,7 @@ async function handleCategory(catName) {
 
   const products = groupOffersIntoProducts(allRaw, validCat, validCat)
     .sort((a, b) => b.popularityScore - a.popularityScore || a.offers[0].price - b.offers[0].price)
-    .slice(0, 24);
+    .slice(0, 30);
 
   return {
     mode: "category_popular",
@@ -471,18 +681,20 @@ async function handleSearch(keyword) {
   if (!kw) return handleCategory("全部商品");
 
   const runAll = async (qStr, lim) => {
-    const [p, y, e] = await Promise.all([
+    const [p, y, e, es, cf] = await Promise.all([
       fetchPchomeSearch(qStr, lim),
       fetchYahoo(qStr, lim, false),
-      fetchEtmall(qStr, lim),
+      fetchEtmall(qStr, Math.min(lim, 8)),
+      fetchEslite(qStr, Math.min(lim, 8)),
+      fetchCarrefour(qStr, Math.min(lim, 8)),
     ]);
     return {
-      raw: [...p, ...y, ...e],
-      counts: { pchome: p.length, yahoo: y.length, etmall: e.length },
+      raw: [...p, ...y, ...e, ...es, ...cf],
+      counts: { pchome: p.length, yahoo: y.length, etmall: e.length, eslite: es.length, carrefour: cf.length },
     };
   };
 
-  const first = await runAll(kw, 10);
+  const first = await runAll(kw, 9);
   let products = groupOffersIntoProducts(first.raw, kw);
   const sources = { ...first.counts };
   let fallbackUsed = null;
@@ -491,12 +703,10 @@ async function handleSearch(keyword) {
   if (nonAccCount < 4) {
     const simplified = kw.replace(/\s+\d+(\.\d+)?$/, "").trim();
     if (simplified && simplified !== kw && simplified.length >= 2) {
-      const second = await runAll(simplified, 8);
+      const second = await runAll(simplified, 6);
       if (second.raw.length > 0) {
         fallbackUsed = simplified;
-        sources.pchome += second.counts.pchome;
-        sources.yahoo += second.counts.yahoo;
-        sources.etmall += second.counts.etmall;
+        for (const k of Object.keys(sources)) sources[k] += second.counts[k] || 0;
         const seenUrls = new Set(products.flatMap((p) => p.offers.map((o) => o.url)));
         const extraRaw = second.raw.filter((o) => !seenUrls.has(o.url));
         const extraClean = groupOffersIntoProducts(extraRaw, simplified).filter((p) => !isAccessoryTitle(p.name, simplified));
@@ -511,7 +721,7 @@ async function handleSearch(keyword) {
     fallbackUsed,
     updatedAt: taipeiTimeStr(),
     sources,
-    products: products.slice(0, 36),
+    products: products.slice(0, 40),
   };
 }
 
@@ -526,7 +736,7 @@ export default {
 
     if (url.pathname === "/api/health") {
       return new Response(
-        JSON.stringify({ ok: true, runtime: "cloudflare-workers", time: taipeiTimeStr() }),
+        JSON.stringify({ ok: true, runtime: "cloudflare-workers", version: "v4", stores: ["pchome", "yahoo", "etmall", "eslite", "carrefour"], time: taipeiTimeStr() }),
         { headers: { "Content-Type": "application/json; charset=utf-8", ...CORS_HEADERS } }
       );
     }
@@ -538,11 +748,16 @@ export default {
       });
     }
 
-    // 使用 Cloudflare Edge Cache（3 分鐘快取，refresh=1 強制跳過快取）
     const cache = caches.default;
-    const cacheKey = new Request(url.origin + url.pathname + "?" + (url.pathname === "/api/search" ? `q=${encodeURIComponent(url.searchParams.get("q") || "")}` : `name=${encodeURIComponent(url.searchParams.get("name") || "全部商品")}`), {
-      method: "GET",
-    });
+    const cacheKey = new Request(
+      url.origin +
+        url.pathname +
+        "?v4&" +
+        (url.pathname === "/api/search"
+          ? `q=${encodeURIComponent(url.searchParams.get("q") || "")}`
+          : `name=${encodeURIComponent(url.searchParams.get("name") || "全部商品")}`),
+      { method: "GET" }
+    );
 
     if (!refresh) {
       const cached = await cache.match(cacheKey);

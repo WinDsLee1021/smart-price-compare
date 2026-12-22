@@ -588,7 +588,10 @@
 
     el.liveJumpPanel.classList.remove("hidden");
     el.liveJumpKeyword.textContent = kw;
-    el.liveJumpGrid.innerHTML = Object.values(STORES)
+    // 優先把 momo、酷澎、蝦皮、PChome、Yahoo 等熱門電商排在跨站直達前排
+    const jumpOrder = ["momo", "coupang", "shopee", "pchome", "yahoo", "etmall", "eslite", "carrefour", "books", "rakuten", "elife", "senao"];
+    const orderedJump = jumpOrder.map((id) => STORES[id]).filter(Boolean);
+    el.liveJumpGrid.innerHTML = orderedJump
       .map(
         (store) => `
           <a class="live-jump-card" href="${store.searchUrl(kw)}" target="_blank" rel="noopener noreferrer">
@@ -741,7 +744,7 @@
                     const store = STORES[offer.storeId] || STORES.pchome;
                     const isBest = idx === 0;
                     return `
-                      <div class="mini-offer-row ${isBest ? "is-best" : ""}">
+                      <div class="mini-offer-row ${isBest ? "is-best" : ""}" title="${escapeHtml(offer.name || product.name)}">
                         <div class="mini-offer-left">
                           <span class="store-pill" style="background:${store.color}">${escapeHtml(store.badgeText)}</span>
                           <span class="mini-offer-tag">${offer.isSpecialDeal ? "🔥特價" : offer.fastShip ? "快速到貨" : "現貨"}</span>
@@ -754,6 +757,13 @@
                     `;
                   })
                   .join("")}
+              </div>
+
+              <div class="card-quick-compare">
+                <span class="quick-compare-label">快速比價：</span>
+                <a class="quick-pill" href="${STORES.momo.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">momo ↗</a>
+                <a class="quick-pill" href="${STORES.coupang.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">酷澎 ↗</a>
+                <a class="quick-pill" href="${STORES.shopee.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">蝦皮 ↗</a>
               </div>
 
               <button type="button" class="card-footer-btn" data-open-modal="${escapeHtml(product.id)}">
@@ -1088,6 +1098,7 @@
                     ${offer.official ? `<span class="perk-chip">官方直營</span>` : ""}
                     ${offer.isSpecialDeal ? `<span class="perk-chip orange">🔥 特價</span>` : ""}
                   </div>
+                  <span class="offer-seller-name" style="color:#0f172a;font-weight:700;">${escapeHtml(offer.name || product.name)}</span>
                   <span class="offer-seller-name">${escapeHtml(offer.seller)}</span>
                 </div>
                 <div class="offer-stock-col">
@@ -1113,11 +1124,13 @@
           .join("")}
       </div>
 
-      <!-- 一鍵同步比對其餘知名購物網站 -->
+      <!-- 一鍵同步比對其餘知名購物網站（momo / 酷澎 / 蝦皮置頂） -->
       <div class="modal-ext-stores">
-        <h4>🔎 同時比對其他各大購物網站「${escapeHtml(extKw)}」即時售價：</h4>
+        <h4>🔎 同時比對各大知名購物網站「${escapeHtml(extKw)}」即時售價：</h4>
         <div class="modal-ext-grid">
-          ${Object.values(STORES)
+          ${["momo", "coupang", "shopee", "pchome", "yahoo", "etmall", "eslite", "carrefour", "books", "rakuten", "elife", "senao"]
+            .map((id) => STORES[id])
+            .filter(Boolean)
             .map(
               (st) => `
                 <a class="ext-store-link" href="${st.searchUrl(extKw)}" target="_blank" rel="noopener noreferrer">
@@ -1797,7 +1810,7 @@
       const kw = state.query.trim();
       if (!kw) return;
       let blocked = 0;
-      ["pchome", "momo", "shopee"].forEach((sid) => {
+      ["momo", "coupang", "shopee"].forEach((sid) => {
         const w = window.open(STORES[sid].searchUrl(kw), "_blank", "noopener,noreferrer");
         if (!w) blocked++;
       });

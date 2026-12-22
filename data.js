@@ -15,23 +15,8 @@ const STORES = {
     fullName: "PChome 24h 購物",
     color: "#E31937",
     badgeText: "PChome 24h",
+    liveApi: true,
     searchUrl: (kw) => `https://24h.pchome.com.tw/search/?q=${encodeURIComponent(kw)}`
-  },
-  momo: {
-    id: "momo",
-    name: "momo購物網",
-    fullName: "momo 購物網",
-    color: "#D6006D",
-    badgeText: "momo購物網",
-    searchUrl: (kw) => `https://www.momoshop.com.tw/search/searchShop.jsp?keyword=${encodeURIComponent(kw)}`
-  },
-  shopee: {
-    id: "shopee",
-    name: "蝦皮購物",
-    fullName: "蝦皮購物 Shopee",
-    color: "#EE4D2D",
-    badgeText: "蝦皮購物",
-    searchUrl: (kw) => `https://shopee.tw/search?keyword=${encodeURIComponent(kw)}`
   },
   yahoo: {
     id: "yahoo",
@@ -51,6 +36,48 @@ const STORES = {
     liveApi: true,
     searchUrl: (kw) => `https://www.etmall.com.tw/Search?keyword=${encodeURIComponent(kw)}`
   },
+  eslite: {
+    id: "eslite",
+    name: "誠品線上",
+    fullName: "誠品線上 Eslite",
+    color: "#005F3C",
+    badgeText: "誠品線上",
+    liveApi: true,
+    searchUrl: (kw) => `https://www.eslite.com/Search?keyword=${encodeURIComponent(kw)}`
+  },
+  carrefour: {
+    id: "carrefour",
+    name: "家樂福線上",
+    fullName: "家樂福線上購物",
+    color: "#004E9A",
+    badgeText: "家樂福線上",
+    liveApi: true,
+    searchUrl: (kw) => `https://online.carrefour.com.tw/zh/search/?q=${encodeURIComponent(kw)}`
+  },
+  momo: {
+    id: "momo",
+    name: "momo購物網",
+    fullName: "momo 購物網",
+    color: "#D6006D",
+    badgeText: "momo購物網",
+    searchUrl: (kw) => `https://www.momoshop.com.tw/search/searchShop.jsp?keyword=${encodeURIComponent(kw)}`
+  },
+  coupang: {
+    id: "coupang",
+    name: "酷澎 Coupang",
+    fullName: "酷澎 Coupang 火箭速配",
+    color: "#0073E9",
+    badgeText: "酷澎速配",
+    searchUrl: (kw) => `https://www.tw.coupang.com/search?q=${encodeURIComponent(kw)}`
+  },
+  shopee: {
+    id: "shopee",
+    name: "蝦皮購物",
+    fullName: "蝦皮購物 Shopee",
+    color: "#EE4D2D",
+    badgeText: "蝦皮購物",
+    searchUrl: (kw) => `https://shopee.tw/search?keyword=${encodeURIComponent(kw)}`
+  },
   books: {
     id: "books",
     name: "博客來",
@@ -67,13 +94,21 @@ const STORES = {
     badgeText: "樂天市場",
     searchUrl: (kw) => `https://www.rakuten.com.tw/search/${encodeURIComponent(kw)}/`
   },
-  coupang: {
-    id: "coupang",
-    name: "酷澎 Coupang",
-    fullName: "酷澎 Coupang 火箭速配",
-    color: "#0073E9",
-    badgeText: "酷澎速配",
-    searchUrl: (kw) => `https://www.tw.coupang.com/search?q=${encodeURIComponent(kw)}`
+  elife: {
+    id: "elife",
+    name: "全國電子",
+    fullName: "全國電子線上購物",
+    color: "#005BAC",
+    badgeText: "全國電子",
+    searchUrl: (kw) => `https://ec.elifemall.com.tw/search?q=${encodeURIComponent(kw)}`
+  },
+  senao: {
+    id: "senao",
+    name: "神腦生活",
+    fullName: "神腦生活 Senao",
+    color: "#0089A7",
+    badgeText: "神腦生活",
+    searchUrl: (kw) => `https://online.senao.com.tw/search?keyword=${encodeURIComponent(kw)}`
   },
   official: {
     id: "official",
