@@ -131,6 +131,59 @@ const CATEGORIES = [
   "日用生活"
 ];
 
+// 台灣常用網購信用卡回饋試算設定（依各通路回饋率估算真實到手淨價）
+const CREDIT_CARDS = {
+  none: {
+    id: "none",
+    name: "不使用神卡試算（原標價）",
+    shortName: "原價",
+    defaultRate: 0,
+    storeRates: {}
+  },
+  cube: {
+    id: "cube",
+    name: "國泰世華 CUBE 卡（玩數位／集精選 3%）",
+    shortName: "CUBE 3%",
+    defaultRate: 0.003,
+    storeRates: { pchome: 0.03, momo: 0.03, shopee: 0.03, yahoo: 0.03, carrefour: 0.03, coupang: 0.03 }
+  },
+  gogo: {
+    id: "gogo",
+    name: "台新 @GoGo 卡（網購指定最高 3%）",
+    shortName: "@GoGo 3%",
+    defaultRate: 0.005,
+    storeRates: { pchome: 0.03, momo: 0.03, shopee: 0.03, yahoo: 0.03, coupang: 0.03, etmall: 0.03 }
+  },
+  unicard: {
+    id: "unicard",
+    name: "玉山 Unicard（百大特店 3.5%）",
+    shortName: "Unicard 3.5%",
+    defaultRate: 0.01,
+    storeRates: { pchome: 0.035, momo: 0.035, shopee: 0.035, yahoo: 0.035, coupang: 0.035, eslite: 0.035, carrefour: 0.035, etmall: 0.035 }
+  },
+  fubon_momo: {
+    id: "fubon_momo",
+    name: "富邦 momo 聯名卡 / J 卡",
+    shortName: "富邦卡",
+    defaultRate: 0.01,
+    storeRates: { momo: 0.03, pchome: 0.01, yahoo: 0.01, etmall: 0.01, eslite: 0.01, carrefour: 0.01 }
+  },
+  eco: {
+    id: "eco",
+    name: "星展 eco 永續卡（全通路無腦 1.5%）",
+    shortName: "星展 1.5%",
+    defaultRate: 0.015,
+    storeRates: {}
+  },
+  custom: {
+    id: "custom",
+    name: "自訂回饋比例（自輸入 %）",
+    shortName: "自訂回饋",
+    defaultRate: 0.05,
+    storeRates: {}
+  }
+};
+
 const PRODUCTS = [
   {
     id: "airpods-pro-2",
