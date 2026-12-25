@@ -1,12 +1,12 @@
 /**
- * PriceRadar 比價雷達 — Service Worker v14
+ * PriceRadar 比價雷達 — Service Worker v15
  * 支援：
  * 1. PWA 加入主畫面與網路優先快取
  * 2. 標準背景 Web Push 推播接收（關閉網頁仍可收到雲端 Cron 降價通知）
  * 3. 點擊推播通知直接開啟對應低價賣場連結
  */
 
-const CACHE_NAME = "priceradar-v14";
+const CACHE_NAME = "priceradar-v15";
 const ASSETS = [
   "./",
   "./index.html",

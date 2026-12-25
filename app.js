@@ -2122,6 +2122,7 @@
 
   // 初始化
   initCreditCardUI();
+  syncViewButtons();
   updateBadges();
   renderCategories();
   bindEvents();
