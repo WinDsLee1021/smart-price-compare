@@ -1,0 +1,80 @@
+# PriceRadar 比價雷達 — 開發與修改記錄檔（CHANGELOG）
+
+> **專案名稱**：PriceRadar 比價雷達（台灣跨平台現貨即時比價網）  
+> **公開網址**：https://windslee1021.github.io/smart-price-compare/  
+> **雲端即時 API**：https://priceradar-api.iamlee1021.workers.dev  
+> **GitHub 倉庫**：https://github.com/WinDsLee1021/smart-price-compare  
+> **本機路徑**：`C:\Users\李念臻\OneDrive\桌面\Antigravity\smart-price-compare`
+
+---
+
+## [v4.0] - 2026-12-22｜精準商品連結核對、雲端即時 API 與 12 大購物網站擴充
+
+### 核心修正
+- **根治商品名稱與進入連結不匹配問題**（`worker.js`、`app.js`）：
+  - 改寫跨平台歸戶演算法（`extractSpecsFingerprint` + `canStrictlyMerge`）：
+    1. **禁止合併同一平台的不同規格 SKU**（徹底解決同平台不同入數如 1 入／2 入／4 入、或不同耗材型號誤合併在同一張卡片的問題）。
+    2. **嚴格型號／容量／入數指紋比對**：跨平台僅在核心型號碼、儲存容量與入數完全一致、且價差落在合理範圍（`0.72× ~ 1.38×`）時才合併比價。
+    3. **卡片主標題鎖定最低價賣場**：卡片主標題、規格與主圖永遠對齊最便宜那筆報價，並於 Yahoo 抓取時核對連結商品 ID 與資料 ID 一致。
+    4. **詳情頁逐筆呈現賣場原標題**：於跨平台比價彈窗中，每筆報價皆顯示該購物網站原始完整品名（`offer.name`），點擊購買前即可一眼核對。
+- **修正 GitHub Pages 手機搜尋商品數量過少問題**（`worker.js`、`app.js`）：
+  - 部署專屬免費 **Cloudflare Workers 雲端即時 API**（`priceradar-api.iamlee1021.workers.dev`），支援完整 CORS 與 3 分鐘 Edge Cache，讓 GitHub Pages 公開版在手機與電腦端都能即時搜尋任意商品，搜尋結果數量與本機版完全一致。
+
+### 功能擴充與介面精簡
+- **新增更多台灣知名購物網站（擴充至 12 大平台）**（`worker.js`、`data.js`、`app.js`、`styles.css`）：
+  - **5 大即時自動抓價並核驗現貨**：PChome 24h、Yahoo 奇摩購物中心、東森購物 ETmall，新增 **誠品線上 Eslite**（核驗可加入購物車之實體現貨）與 **家樂福線上購物 Carrefour**（核驗 `add-to-cart` 現貨）。
+  - **7 大熱門電商快速精準直達**：將 **momo 購物網、酷澎 Coupang、蝦皮購物** 置頂於每張商品卡的「快速比價：momo ↗ 酷澎 ↗ 蝦皮 ↗」快捷列，並於搜尋結果頂部與詳情彈窗提供 **博客來、樂天市場、全國電子、神腦生活** 共 12 大平台精準型號直達比價。
+- **刪除最上方深色系統狀態條與加入手機主畫面彈窗**（`index.html`、`app.js`）：
+  - 移除 `.top-notice-bar`（即時人氣連線／加入手機主畫面列）與 `#installModal`、`#archModal`，開啟頁面直接從潔白品牌標頭與搜尋列開始，首屏空間更充裕（`<head>` 內 PWA 主畫面圖示設定完整保留）。
+
+---
+
+## [v3.2] - 2026-12-21｜到價提醒實測強化、預設人氣排序與控制列美化
+
+### 新增與優化
+- **真實即時到價自動偵測引擎**（`app.js`）：
+  - 新增 `checkLivePriceAlerts()`，在每次即時抓價完成或儲存追蹤目標價時，自動比對目前即時最低現貨價是否 `≤ 目標價`；一旦真實命中即發送 **`🎯 真實到價提醒`**（支援瀏覽器系統推播 + 頁內橘框互動通知卡 + 防重複去重機制）。
+  - 修正目標價輸入框原先 `step="50"` 阻擋精確金額提交的問題，改為 `min="1" step="1"`，可設定任意整數金額。
+- **預設排序切換為「🔥 目前最有人氣（預設）」**（`index.html`、`app.js`）：
+  - 初始載入與重設篩選均預設依人氣熱銷排序，並保留「價格：由低到高」「價格：由高到低」「價差省最多」「有貨通路最多」選項。
+- **搜尋與刷新自動平滑回到頁面最上方**（`app.js`）：
+  - 每次於搜尋欄輸入文字、提交、清除、切換分類或點擊更新鍵時，自動平滑捲動至頂部（`scrollToTop(true)`）。
+- **美化上方控制列為統一 SVG 膠囊工具列**（`index.html`、`styles.css`）：
+  - 移除樣式不一的系統 Emoji，全面升級為精緻一致的線條 SVG（更新旋轉箭頭、愛心追蹤、通知鈴鐺）搭配柔和膠囊底座與角標呼吸提示。
+
+---
+
+## [v3.0 - v3.1] - 2026-12-21｜即時跨平台抓價後端、真實熱銷榜與手機版排版優化
+
+### 核心升級
+- **升級為即時跨平台抓價與現貨庫存核驗引擎**（`server.py`、`app.js`、`build_snapshot.py`）：
+  - 串接 PChome 24h v4.3 API ＋即時按鈕庫存 API（`ButtonType === "ForSale"` 且 `Qty > 0`）、Yahoo 奇摩購物中心（`ec_has_stock == 1`）與東森購物（`online && haveStocks && purchasable`），支援搜尋任意商品（如 iPad mini 8、掃地機器人、氣炸鍋、除濕機等）。
+  - 各分類頁籤改接官方館別真實熱銷排行榜（PChome `cateid` + `sort=sale/dc`、Yahoo 全站與分類 `sort=-sales`），移除寫死的特定品項關鍵字與電子書干擾。
+- **更新搜尋欄預設文字與手機版（`390×844`）全面排版優化**（`index.html`、`styles.css`）：
+  - 搜尋欄預設文字改為通用簡潔的 `輸入商品名稱、品牌或型號，立即跨平台比價…`，移除硬寫的商品範例與熱門關鍵字列。
+  - 手機版輸入字體設為 `16px` 避免 iOS Safari 自動縮放，實作雙列精簡工具列、單欄滿版商品卡、2 欄跨站直達網格與手機底部抽屜彈窗（Bottom Sheet），達成 `0` 水平溢出。
+- **首次發布至 GitHub Pages**（`.gitignore`、`.nojekyll`、`live-snapshot.json`）：
+  - 建立公開倉庫 `WinDsLee1021/smart-price-compare` 並啟用 HTTPS GitHub Pages。
+
+---
+
+## [v2.0] - 2026-12-21｜寬容搜尋、降價特價通知驗證、一致品牌 LOGO 與除錯
+
+### 變更項目
+- **修正搜尋與窄視窗輸入問題**（`styles.css`、`app.js`、`data.js`）：
+  - 修正 1080px 以下視窗 `.search-form` 因 `flex: 1` 未換行導致輸入框被壓扁無法打字的排版 Bug（改為 `flex: 1 0 100%` 獨立佔滿整列），並補齊中文注音／倉頡 IME 組字支援（`compositionstart` / `compositionend`）。
+  - 修正酷澎台灣站搜尋 URL（`/search?q=`）與蝦皮搜尋 URL，加入中英文別名同義詞比對。
+- **隱藏現貨防雷過濾橫幅**（`index.html`、`app.js`）：
+  - 移除大型綠色防雷條改於背景靜默自動過濾已售完賣場，讓首屏直接呈現商品卡片。
+- **新增追蹤商品低價／特價提醒通知驗證中心**（`index.html`、`app.js`、`styles.css`）：
+  - 支援設定低於目標價與特價降幅門檻（5%／10%／15%），提供「模擬降價並驗證通知」「批次驗證」「瀏覽器系統推播測試」與通知中心紀錄。
+- **優化品牌 LOGO 與手機主畫面一致圖示（PWA）**（`manifest.json`、`sw.js`、`assets/`）：
+  - 設計藍橘雷達標籤專屬 LOGO，統一生成 `favicon-32.png`、`apple-touch-icon.png`（180×180）、`icon-192.png`、`icon-512.png`、`icon-maskable-512.png`，確保網站標頭與 iOS／Android 手機主畫面圖示 100% 一致。
+- **介面與互動除錯**：新增手機篩選抽屜遮罩與關閉鈕、價格區間反填自動對調與 Enter 套用、彈窗阻擋提示、多視窗捲動鎖定統一管理。
+
+---
+
+## [v1.0] - 2026-12-21｜初始模擬案建置
+
+- 建立 **PriceRadar 比價雷達** 初始比價網站模擬案（`index.html`、`styles.css`、`data.js`、`app.js`、`啟動比價網站.bat`）。
+- 製作 8 款台灣熱門商品白底棚拍圖示、預設價格由低到高排序、90 天歷史價格 SVG 趨勢圖、含運扣回饋淨價估算、卡片牆與跨站直列雙檢視模式，以及真實電商導購連結。
