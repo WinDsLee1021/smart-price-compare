@@ -671,7 +671,7 @@
   async function loadStaticSnapshot() {
     if (state.snapshotData) return state.snapshotData;
     try {
-      const r = await fetch("./live-snapshot.json?v=20261225-17", { cache: "no-cache" });
+      const r = await fetch("./live-snapshot.json?v=20261225-18", { cache: "no-cache" });
       if (r.ok) {
         state.snapshotData = await r.json();
         return state.snapshotData;
@@ -1299,9 +1299,9 @@
               </div>
               ${
                 showNet
-                  ? `<span class="net-price-pill num" style="font-size:10.5px;padding:1px 6px;">💳 ${escapeHtml(cardLabel)}${bestNet.shipping > 0 ? ` 含運$${bestNet.shipping}` : ""}・標價${formatNT(primaryOffer.price)}</span>`
+                  ? `<span class="net-price-pill num">${escapeHtml(cardLabel)}${bestNet.shipping > 0 ? `+運$${bestNet.shipping}` : ""}・原$${Math.round(primaryOffer.price).toLocaleString("zh-TW")}</span>`
                   : bestNet.shipping > 0
-                  ? `<span class="net-price-pill num" style="font-size:10.5px;padding:1px 6px;">📦 含運$${bestNet.shipping}・標價${formatNT(primaryOffer.price)}</span>`
+                  ? `<span class="net-price-pill num">含運$${bestNet.shipping}・原$${Math.round(primaryOffer.price).toLocaleString("zh-TW")}</span>`
                   : ""
               }
               <div class="compact-footer">
@@ -1338,12 +1338,12 @@
           ? "即時現貨最低價（含運）"
           : "即時現貨最低價";
         const netBreakdown = [
-          `標價 ${formatNT(primaryOffer.price)}`,
-          bestNet.shipping > 0 ? `＋運$${bestNet.shipping}` : "",
-          bestNet.cardReward > 0 ? `－回饋$${bestNet.cardReward}` : ""
+          `原$${Math.round(primaryOffer.price).toLocaleString("zh-TW")}`,
+          bestNet.shipping > 0 ? `+運$${bestNet.shipping}` : "",
+          bestNet.cardReward > 0 ? `-回饋$${bestNet.cardReward.toLocaleString("zh-TW")}` : ""
         ]
           .filter(Boolean)
-          .join("");
+          .join(" ");
 
         return `
           <article class="product-card" data-pid="${escapeHtml(product.id)}">

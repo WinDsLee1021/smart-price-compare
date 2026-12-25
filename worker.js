@@ -129,9 +129,9 @@ const CATEGORY_RANK_SOURCES = {
 // 純配件／耗材詞（無條件命中）
 const STRICT_ACCESSORY_WORDS = [
   "保護套", "保護殼", "保護貼", "鋼化膜", "玻璃貼", "螢幕貼", "鏡頭貼", "鏡頭底座貼",
-  "皮套", "防摔殼", "手機殼", "平板殼", "磁吸殼", "耳機殼", "矽膠套", "耳掛",
-  "充電線", "傳輸線", "數據線", "耳塞套", "收納包", "收納盒", "替換濾網",
-  "塵袋", "集塵袋", "邊刷", "滾刷", "主刷", "拖布", "抹布", "耗材", "配件組",
+  "皮套", "防摔殼", "手機殼", "平板殼", "磁吸殼", "耳機殼", "耳機套", "矽膠套", "耳掛",
+  "充電線", "傳輸線", "數據線", "耳塞套", "收納包", "收納盒", "替換濾網", "塵盒濾網",
+  "氣炸鍋內鍋", "塵袋", "集塵袋", "邊刷", "滾刷", "主刷", "拖布", "抹布", "耗材", "配件組",
   "烘焙紙", "氣炸鍋紙", "墊紙", "防油紙", "內鍋墊", "矽膠墊", "支架", "口罩支架",
   "轉接頭", "遙控器", "空壓殼", "手把套", "類比套", "貼膜", "防窺片", "類紙膜",
   "觸控筆套", "防塵塞", "碳粉", "墨水", "色帶", "衛生紙架", "衛生紙盒", "衛生紙套",
@@ -257,9 +257,10 @@ function detectBrand(title, fallback = "") {
     }
   }
 
-  // 其次使用上游平台回傳之 brand 欄位
+  // 其次使用上游平台回傳之 brand 欄位（排除台灣經銷商／公司法人名，防誠品供應商名阻礙同款比價）
   const cleanFb = String(fallback || "").trim();
-  if (cleanFb && cleanFb.length >= 2 && cleanFb.length <= 20) {
+  const isCorpEntity = /(?:股份有限公司|有限公司|企業社|實業|商行|貿易行|貿易社|工作室)$/.test(cleanFb);
+  if (cleanFb && !isCorpEntity && cleanFb.length >= 2 && cleanFb.length <= 20) {
     const fbLow = toHalfwidthLower(cleanFb);
     for (const b of BRAND_ALIASES) {
       if (b.patterns.some((p) => fbLow.includes(p))) {
@@ -777,6 +778,10 @@ async function fetchCarrefour(keyword, limit = 8) {
 
 // ============ 中英雙語正規化與高精度防誤併跨站歸戶 ============
 const VARIANT_REGEX = /\b(pro|max|plus|ultra|mini|air|lite|fe|se|slim|oled|digital|neo|gt|turbo|edge|fold|flip)\b/g;
+const CONSOLE_LINES = new Set(["switch", "ps", "xbox"]);
+const GAME_SOFTWARE_RE = /中文版|日文版|亞中版|中日文版|英文版|遊戲片|遊戲軟體|卡匣|\bedition\b|特別版|限定版|特典版/i;
+const GAME_PERIPHERAL_RE = /手把|控制器|joy-?con|充電器|連接器|方向盤|搖桿|散熱座|充電座|底座|amiibo/i;
+const CONSOLE_HARDWARE_RE = /主機|同捆|電力加強版|光碟版|數位版主機|主機組/i;
 const NON_MODEL_SPEC_RE =
   /^(?:100|110|220|5|12|24|48)v$|^\d+(?:w|kw|v|a|ma|mah|wh|hz|khz|mhz|ghz|db|rpm|lm|btu|dpi|fps|p|k|h|hr|hrs|d|m|cm|mm|km|g|kg|mg|l|ml|cc|gb|tb|mb|kb|oz|lb|in|ft)$|^x\d+$|^(?:24h|24hr|5g|4g|3g|3c|4k|8k|2k|1080p|720p|1440p|2160p)$|^(?:iphone|ipad|airpods|galaxy|pixel|switch|ps|xbox|macbook|imac|watch|pro|max|plus|ultra|mini|air|gen|usb|typec|wifi|bt|hdr|uhd|fhd|qhd|led|lcd|oled|ips|nvme|pcie|ddr|sata|hepa|uv|dc|ac|pd|qc)\d+$/;
 const STORAGE_G_VALUES = new Set(["16", "32", "64", "128", "256", "512"]);
@@ -859,8 +864,15 @@ function extractSpecsFingerprint(name, fallbackBrand = "") {
     .replace(/(\d+(?:\.\d+)?)\s*毫升/g, "$1ml")
     .replace(/(\d+(?:\.\d+)?)\s*公分/g, "$1cm");
 
-  // 1. 抽取規格變體詞（pro/max/plus/ultra/mini/air/lite/fe/se/slim/oled）
+  // 1. 抽取規格變體詞（pro/max/plus/ultra/mini/air/lite/fe/se/slim/oled + 無線充電盒/主動降噪）
   const variants = new Set(norm.match(VARIANT_REGEX) || []);
+  if (/無線充電盒|magsafe充電盒|magsafe\s*版/.test(norm)) variants.add("wireless_case");
+  if (/主動降噪|降噪版|\banc\b/.test(norm)) variants.add("anc");
+
+  // 1b. 遊戲主機 vs 遊戲軟體 vs 遊戲周邊區分（防 Switch 2 遊戲片/手把與主機碰撞）
+  const isGameSoftware = GAME_SOFTWARE_RE.test(rawTitle);
+  const isGamePeripheral = GAME_PERIPHERAL_RE.test(rawTitle);
+  const hasConsoleWord = CONSOLE_HARDWARE_RE.test(rawTitle);
 
   // 2. 抽取世代號與產品線世代（防 iPhone 16 vs 17 vs 18、掃拖機器人 5 Pro vs 6 Pro、Pro 2 vs Pro 3 誤併）
   const generations = new Set();
@@ -947,13 +959,22 @@ function extractSpecsFingerprint(name, fallbackBrand = "") {
   if (isBundle) suffixParts.push("bundle");
   const suffix = suffixParts.length > 0 ? "::" + suffixParts.join("::") : "";
 
+  const isConsoleLine = [...productLines].some((l) => CONSOLE_LINES.has(l));
+  const isConsoleHardware = isConsoleLine && hasConsoleWord && !isGameSoftware && !isGamePeripheral && !isAcc;
+  // 非主機本體之遊戲片／手把不得使用結構化主機產品線規則（避免不同遊戲互併或汙染主機 D1 key）
+  const allowStructuredLine =
+    productLines.size > 0 &&
+    !isGameSoftware &&
+    !isGamePeripheral &&
+    (!isConsoleLine || isConsoleHardware);
+
   let canonicalKey = "";
-  if (!isAcc) {
+  if (!isAcc && !isGameSoftware && !isGamePeripheral) {
     if (brandInfo.key && sortedModels.length > 0) {
       canonicalKey = `${brandInfo.key}::${sortedModels.join("+")}${suffix}`;
     } else if (sortedModels.length > 0 && sortedModels[0].length >= 5) {
       canonicalKey = `model::${sortedModels.join("+")}${suffix}`;
-    } else if (brandInfo.key && productLines.size > 0 && sortedGens.length > 0) {
+    } else if (brandInfo.key && allowStructuredLine && sortedGens.length > 0) {
       const linesPart = [...productLines].sort().join("+");
       canonicalKey = `${brandInfo.key}::${linesPart}${suffix}`;
     }
@@ -965,6 +986,10 @@ function extractSpecsFingerprint(name, fallbackBrand = "") {
     isRefurb,
     isAcc,
     isBundle,
+    isGameSoftware,
+    isGamePeripheral,
+    isConsoleHardware,
+    allowStructuredLine,
     variants,
     generations,
     productLines,
@@ -985,10 +1010,13 @@ function canStrictlyMerge(group, offer) {
   const fpA = group._fp;
   const fpB = offer._fp;
 
-  // 硬性屬性一致：福利品/配件/組合包絕不混併
+  // 硬性屬性一致：福利品/配件/組合包/遊戲軟體/遊戲周邊/主機本體絕不混併
   if (fpA.isRefurb !== fpB.isRefurb) return false;
   if (fpA.isAcc !== fpB.isAcc) return false;
   if (fpA.isBundle !== fpB.isBundle) return false;
+  if (fpA.isGameSoftware !== fpB.isGameSoftware) return false;
+  if (fpA.isGamePeripheral !== fpB.isGamePeripheral) return false;
+  if (fpA.isConsoleHardware !== fpB.isConsoleHardware) return false;
 
   // 若雙方皆可辨識品牌且品牌不同，絕不合併
   if (fpA.brandKey && fpB.brandKey && fpA.brandKey !== fpB.brandKey) return false;
@@ -1016,15 +1044,17 @@ function canStrictlyMerge(group, offer) {
     return false;
   }
 
-  // 結構化產品線（如 Apple iPhone 16 Pro 256GB vs 256G、AirPods Pro 3 vs Pro3）
+  // 結構化產品線（如 Apple iPhone 16 Pro 256GB vs 256G、AirPods Pro 3 vs Pro3、Switch 2 主機）
+  // 遊戲軟體與周邊已由 allowStructuredLine=false 排除，須走下方高門檻 Jaccard 實詞比對
   if (
+    fpA.allowStructuredLine &&
+    fpB.allowStructuredLine &&
     fpA.brandKey &&
     fpA.brandKey === fpB.brandKey &&
-    fpA.productLines.size > 0 &&
     setsEqual(fpA.productLines, fpB.productLines) &&
     fpA.generations.size > 0
   ) {
-    // 若為手機/平板等有儲存容量品項，須雙方容量一致（或皆無容量如 AirPods）
+    // 若為手機/平板等有儲存容量品項，須雙方容量一致（或皆無容量如 AirPods/主機）
     const aHasStorage = fpA.capMap.has("gb") || fpA.capMap.has("tb");
     const bHasStorage = fpB.capMap.has("gb") || fpB.capMap.has("tb");
     if (aHasStorage === bHasStorage) return true;

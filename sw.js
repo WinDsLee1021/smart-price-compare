@@ -1,19 +1,19 @@
 /**
- * PriceRadar 比價雷達 — Service Worker v17
+ * PriceRadar 比價雷達 — Service Worker v18
  * 支援：
  * 1. PWA 加入主畫面與完整核心靜態資源預快取（網路優先＋安全離線降級）
  * 2. 標準背景 Web Push 推播接收（關閉網頁仍可收到雲端 Cron 降價通知）
  * 3. 點擊推播通知安全驗證協議與同源比對後導向低價賣場
  */
 
-const CACHE_NAME = "priceradar-v17";
+const CACHE_NAME = "priceradar-v18";
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
-  "./styles.css?v=20261225-17",
-  "./data.js?v=20261225-17",
-  "./app.js?v=20261225-17",
+  "./styles.css?v=20261225-18",
+  "./data.js?v=20261225-18",
+  "./app.js?v=20261225-18",
   "./assets/favicon-32.png",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
