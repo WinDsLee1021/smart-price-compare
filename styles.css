@@ -622,6 +622,7 @@ a {
   align-items: start;
 }
 
+.results-section,
 .results-column {
   min-width: 0;
   max-width: 100%;
@@ -859,6 +860,8 @@ a {
 
 /* 跨站即時搜尋直達面板 */
 .live-jump-panel {
+  max-width: 100%;
+  overflow: hidden;
   background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
   border: 1.5px solid #bfdbfe;
   border-radius: var(--radius-lg);
@@ -928,16 +931,20 @@ a {
 }
 
 .live-jump-grid {
+  width: 100%;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
   gap: 10px;
 }
 
 .live-jump-card {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -945,6 +952,28 @@ a {
   font-size: 13px;
   font-weight: 700;
   transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.live-jump-store {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.live-jump-store-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-jump-go {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #1d4ed8;
+  white-space: nowrap;
 }
 
 .live-jump-card:hover {
@@ -2826,7 +2855,7 @@ a {
 
   /* 商品卡片單欄滿版 / 緊湊雙欄並排 */
   .results-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
 
@@ -2912,22 +2941,38 @@ a {
 
   /* 跨站直達面板改為手機 2 欄緊湊網格 */
   .live-jump-panel {
-    padding: 13px 14px;
+    padding: 12px 12px;
     margin-bottom: 12px;
   }
 
   .live-jump-head h3 {
     font-size: 14.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .live-jump-actions {
+    width: 100%;
+  }
+
+  .live-jump-actions .btn-outline,
+  .live-jump-actions .btn-small-primary {
+    max-width: 100%;
+    font-size: 12.5px;
+    padding: 7px 11px;
   }
 
   .live-jump-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
   }
 
   .live-jump-card {
-    padding: 8px 10px;
+    padding: 8px 9px;
     font-size: 12px;
+  }
+
+  .live-jump-go {
+    font-size: 11px;
   }
 
   /* 手機版 Modal 升級為底部抽屜（Bottom Sheet）體驗 */
@@ -2957,7 +3002,7 @@ a {
 
   .detail-top-grid,
   .alert-rules-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 
@@ -2966,7 +3011,7 @@ a {
   }
 
   .detail-stats-row {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .detail-stats-row .stat-tile.highlight {
@@ -2974,7 +3019,7 @@ a {
   }
 
   .offer-row {
-    grid-template-columns: 30px 1fr;
+    grid-template-columns: 30px minmax(0, 1fr);
     gap: 8px 10px;
     padding: 11px 12px;
   }
@@ -2998,7 +3043,7 @@ a {
   }
 
   .flat-offer-card {
-    grid-template-columns: 68px 1fr;
+    grid-template-columns: 68px minmax(0, 1fr);
     padding: 12px;
     gap: 12px;
   }

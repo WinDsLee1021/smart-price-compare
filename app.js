@@ -875,11 +875,11 @@
       .map(
         (store) => `
           <a class="live-jump-card" href="${store.searchUrl(kw)}" target="_blank" rel="noopener noreferrer">
-            <span style="display:inline-flex;align-items:center;gap:7px;">
+            <span class="live-jump-store">
               <span class="store-dot" style="background:${store.color}"></span>
-              <span>${escapeHtml(store.name)}</span>
+              <span class="live-jump-store-name">${escapeHtml(store.badgeText || store.name)}</span>
             </span>
-            <span style="font-size:12px;color:#1d4ed8;">前往查價 ↗</span>
+            <span class="live-jump-go">查價 ↗</span>
           </a>
         `
       )
