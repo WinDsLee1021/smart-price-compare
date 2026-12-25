@@ -1,13 +1,13 @@
 /**
- * PriceRadar 比價雷達 — v5.0 旗艦版前端引擎
+ * PriceRadar 比價雷達 — v5.1 旗艦版前端引擎
  * 完整功能：
  * 1. 5 大即時現貨平台抓價 + 12 大知名購物網站快速比價
- * 2. 網購神卡＋運費「真實到手價」試算（含自訂回饋 %）
- * 3. 精準過濾（排除配件／耗材、排除福利品／二手、動態品牌篩選膠囊）
- * 4. 手機「雙欄精簡」／「完整卡片」／「跨站直列」三模切換
- * 5. 搜尋歷史紀錄＋快捷建議彈層、搜尋自動回頂部
+ * 2. 網購神卡＋運費「真實到手價」統一計算與精準排序（含自訂回饋 %）
+ * 3. 精準過濾（排除配件／耗材、排除福利品／二手、依 brandKey 聚合動態品牌膠囊）
+ * 4. 手機「雙欄精簡」／「完整卡片」／「跨站直列」三模切換與精簡跨站直達條
+ * 5. 搜尋歷史紀錄＋快捷建議彈層、完整中文 IME 支援、安全 XSS/URL 協議防護
  * 6. Cloudflare D1 真實累積歷史價格曲線（含真實日期與創歷史新低標記）
- * 7. 標準 RFC 8291/8292 Web Push 雲端背景自動推播訂閱、D1 雲端警報同步與即時測試驗證
+ * 7. 標準 RFC 8291/8292 Web Push 訂閱／退訂、權限降級引導與 D1 雲端警報同步
  */
 
 (function () {
@@ -23,10 +23,23 @@
   const VIEW_PREF_KEY = "priceradar_view_pref_v5";
 
   const CLOUD_API_BASE = "https://priceradar-api.iamlee1021.workers.dev";
-  const IS_LOCALHOST =
-    location.hostname === "localhost" || location.hostname === "127.0.0.1";
+
+  function sanitizeCustomRate(val, fallback = 5) {
+    if (val === "" || val === null || val === undefined) return fallback;
+    const num = Number(val);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(30, num));
+  }
 
   const savedCardPref = loadJson(CARD_PREF_KEY, { cardId: "cube", customRate: 5 });
+  const initialCardId =
+    savedCardPref && typeof savedCardPref.cardId === "string" && CREDIT_CARDS[savedCardPref.cardId]
+      ? savedCardPref.cardId
+      : "cube";
+  const initialCustomRate = sanitizeCustomRate(
+    savedCardPref ? savedCardPref.customRate : undefined,
+    5
+  );
   const defaultView = loadJson(VIEW_PREF_KEY, window.innerWidth <= 680 ? "compact" : "cards");
 
   const state = {
@@ -40,10 +53,12 @@
     lastSources: {},
     lastUpdatedAt: "",
     requestSeq: 0,
+    liveJumpExpanded: false,
     // 精準過濾條件
     excludeAccessories: true,
     excludeRefurbished: true,
     selectedBrand: "",
+    selectedBrandLabel: "",
     specialDealOnly: false,
     fastShipOnly: false,
     freeShipOnly: false,
@@ -54,8 +69,8 @@
     sortBy: "popular_desc",
     viewMode: defaultView, // "compact" | "cards" | "offers"
     // 網購神卡試算
-    creditCardId: savedCardPref.cardId || "cube",
-    customCardRate: Number(savedCardPref.customRate || 5),
+    creditCardId: initialCardId,
+    customCardRate: initialCustomRate,
     // 追蹤、通知、搜尋歷史與背景 Web Push
     watchlist: new Set(loadJson(WATCHLIST_KEY, [])),
     trackedSnapshots: loadJson(TRACKED_SNAPSHOTS_KEY, {}),
@@ -100,6 +115,8 @@
     liveJumpPanel: document.getElementById("liveJumpPanel"),
     liveJumpKeyword: document.getElementById("liveJumpKeyword"),
     liveJumpGrid: document.getElementById("liveJumpGrid"),
+    liveJumpMobilePills: document.getElementById("liveJumpMobilePills"),
+    toggleLiveJumpBtn: document.getElementById("toggleLiveJumpBtn"),
     openTop3LiveBtn: document.getElementById("openTop3LiveBtn"),
     trackKeywordBtn: document.getElementById("trackKeywordBtn"),
     verifyStockBtn: document.getElementById("verifyStockBtn"),
@@ -149,7 +166,34 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeHttpUrl(rawUrl, fallback = "#") {
+    if (!rawUrl || typeof rawUrl !== "string") return fallback;
+    try {
+      const parsed = new URL(rawUrl.trim(), location.href);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+    } catch {}
+    return fallback;
+  }
+
+  function safeImageUrl(rawUrl, fallback = "./assets/icon-192.png") {
+    if (!rawUrl || typeof rawUrl !== "string") return fallback;
+    const trimmed = rawUrl.trim();
+    if (/^\.\/assets\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+      } catch {}
+    }
+    return fallback;
   }
 
   function scrollToTop(smooth = true) {
@@ -173,14 +217,16 @@
   function showRichAlertToast(notif) {
     const card = document.createElement("div");
     card.className = "toast-alert-card";
+    const imgSrc = escapeHtml(safeImageUrl(notif.image));
+    const linkHref = escapeHtml(safeHttpUrl(notif.url));
     card.innerHTML = `
-      <img src="${notif.image || "./assets/icon-192.png"}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="" />
+      <img src="${imgSrc}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="" />
       <div style="flex:1;min-width:0;">
         <div style="font-size:11.5px;font-weight:800;color:#ea580c;">${escapeHtml(notif.badge)}</div>
         <div style="font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(notif.title)}</div>
         <div style="font-size:12px;color:#475569;">${escapeHtml(notif.summary)}</div>
         <div style="display:flex;gap:8px;margin-top:6px;">
-          <a href="${notif.url}" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:700;color:#1d4ed8;">前往賣場 ↗</a>
+          <a href="${linkHref}" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:700;color:#1d4ed8;">前往賣場 ↗</a>
           <button type="button" class="toast-open-notif" style="border:none;background:none;padding:0;font-size:12px;font-weight:700;color:#0f3d73;cursor:pointer;">查看紀錄</button>
         </div>
       </div>
@@ -222,17 +268,33 @@
   function getCardRateForStore(storeId) {
     const card = CREDIT_CARDS[state.creditCardId] || CREDIT_CARDS.none;
     if (card.id === "none") return 0;
-    if (card.id === "custom") return Math.max(0, Math.min(0.3, (state.customCardRate || 0) / 100));
+    if (card.id === "custom") return Math.max(0, Math.min(0.3, sanitizeCustomRate(state.customCardRate, 0) / 100));
     if (card.storeRates && typeof card.storeRates[storeId] === "number") return card.storeRates[storeId];
     return card.defaultRate || 0;
   }
 
   function computeOfferNet(offer) {
-    const ship = Number(offer.shipping || 0);
+    const rawPrice = Number(offer.price || 0);
+    const ship = Math.max(0, Number(offer.shipping || 0));
     const rate = getCardRateForStore(offer.storeId);
-    const cardReward = Math.round(offer.price * rate);
-    const netPrice = offer.price + ship - cardReward;
-    return { rawPrice: offer.price, shipping: ship, rate, cardReward, netPrice };
+    const cardReward = Math.round(rawPrice * rate);
+    const netPrice = rawPrice + ship - cardReward;
+    return { rawPrice, shipping: ship, rate, cardReward, netPrice };
+  }
+
+  function formatRatePct(rate) {
+    const pct = Number((Number(rate || 0) * 100).toFixed(1));
+    return `${pct}%`;
+  }
+
+  function getCardBadgeLabel(cardCfg, netInfo) {
+    if (!cardCfg || cardCfg.id === "none") return "";
+    const rateStr = formatRatePct(netInfo ? netInfo.rate : 0);
+    if (cardCfg.id === "custom") return `自訂 ${rateStr}`;
+    const baseName = String(cardCfg.shortName || cardCfg.name)
+      .replace(/\s*\d+(?:\.\d+)?%\s*$/, "")
+      .trim();
+    return `${baseName} ${rateStr}`;
   }
 
   function initCreditCardUI() {
@@ -320,21 +382,39 @@
     return out;
   }
 
+  function getNotificationPermissionState() {
+    if (typeof Notification === "undefined") return "unsupported";
+    return Notification.permission;
+  }
+
   async function initExistingPushSubscription() {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      state.pushSubscription = null;
+      updateSidebarPushStatus();
+      return;
+    }
+    if (getNotificationPermissionState() !== "granted") {
+      state.pushSubscription = null;
+      updateSidebarPushStatus();
+      return;
+    }
     try {
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        state.pushSubscription = sub;
-        updateSidebarPushStatus();
-      }
-    } catch {}
+      state.pushSubscription = sub || null;
+      updateSidebarPushStatus();
+    } catch {
+      state.pushSubscription = null;
+      updateSidebarPushStatus();
+    }
   }
 
   function updateSidebarPushStatus() {
     if (!el.sidebarPushDesc) return;
-    if (state.pushSubscription) {
+    const perm = getNotificationPermissionState();
+    if (perm === "denied") {
+      el.sidebarPushDesc.textContent = "⚠️ 瀏覽器已封鎖通知權限，請點擊下方前往通知中心查看重新開啟步驟。";
+    } else if (state.pushSubscription && perm === "granted") {
       el.sidebarPushDesc.textContent = "✅ 已連線雲端背景推播！Cloudflare 每 3 小時自動巡檢追蹤商品，降價立即通知。";
     } else {
       el.sidebarPushDesc.textContent = "啟用瀏覽器 Web Push 後，即使關閉網頁也能每 3 小時由雲端自動巡檢降價並推播通知。";
@@ -346,16 +426,31 @@
       showToast("ℹ️ 此瀏覽器不支援背景 Web Push（iPhone 請先用 Safari 加入主畫面後開啟）。");
       return null;
     }
+    if (Notification.permission === "denied") {
+      showToast("⚠️ 通知權限已被瀏覽器封鎖，請點網址列左側鎖頭／設定重新允許通知後再試。");
+      updateSidebarPushStatus();
+      return null;
+    }
     try {
       const perm = await Notification.requestPermission();
       if (perm !== "granted") {
-        showToast("⚠️ 尚未授權瀏覽器通知權限，請於瀏覽器設定允許通知。");
+        state.pushSubscription = null;
+        updateSidebarPushStatus();
+        showToast(
+          perm === "denied"
+            ? "⚠️ 您已拒絕通知權限，如需啟用請至瀏覽器網站設定允許通知。"
+            : "⚠️ 尚未授權瀏覽器通知權限，請允許通知以啟用背景推播。"
+        );
         return null;
       }
 
       const keyResp = await fetch(`${CLOUD_API_BASE}/api/push/vapid-public-key`);
+      if (!keyResp.ok) {
+        const errData = await keyResp.json().catch(() => ({}));
+        throw new Error(errData.error || `取得公鑰失敗（HTTP ${keyResp.status}）`);
+      }
       const { publicKey } = await keyResp.json();
-      if (!publicKey) throw new Error("VAPID public key unavailable");
+      if (!publicKey) throw new Error("VAPID 公鑰暫時無法取得");
 
       const reg = await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
@@ -372,19 +467,32 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(subJson)
       });
-      if (!saveResp.ok) throw new Error("Subscribe API failed");
+      if (!saveResp.ok) {
+        const errData = await saveResp.json().catch(() => ({}));
+        throw new Error(errData.error || `訂閱寫入失敗（HTTP ${saveResp.status}）`);
+      }
 
       state.pushSubscription = sub;
       updateSidebarPushStatus();
 
       // 自動將既有全部追蹤商品規則同步至 Cloudflare D1 雲端資料庫
+      let syncedCount = 0;
+      let failedCount = 0;
       for (const pid of state.watchlist) {
         const p = findProductById(pid);
         const r = state.alerts[pid];
-        if (p && r) await syncAlertToCloud(p, r);
+        if (p && r) {
+          const ok = await syncAlertToCloud(p, r, { silent: true });
+          if (ok) syncedCount++;
+          else failedCount++;
+        }
       }
 
-      showToast("✅ 已啟用雲端背景自動推播！追蹤規則已同步至 Cloudflare 資料庫。");
+      if (failedCount > 0) {
+        showToast(`⚠️ 已啟用雲端推播，但有 ${failedCount} 筆追蹤同步失敗（成功 ${syncedCount} 筆），請稍後重新儲存。`);
+      } else {
+        showToast("✅ 已啟用雲端背景自動推播！追蹤規則已同步至 Cloudflare 資料庫。");
+      }
       return sub;
     } catch (e) {
       showToast("⚠️ 背景推播連線失敗：" + (e.message || "請確認網路與通知權限"));
@@ -392,11 +500,47 @@
     }
   }
 
-  async function syncAlertToCloud(product, rule) {
+  async function disableCloudWebPush() {
+    const sub = state.pushSubscription;
+    if (!sub) return false;
+    const endpoint = sub.endpoint;
+    let backendOk = true;
+    let backendErr = "";
+    try {
+      const resp = await fetch(`${CLOUD_API_BASE}/api/push/unsubscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint })
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        backendOk = false;
+        backendErr = errData.error || `HTTP ${resp.status}`;
+      }
+    } catch {
+      backendOk = false;
+      backendErr = "無法連線至雲端伺服器";
+    }
+
+    try {
+      await sub.unsubscribe();
+    } catch {}
+
+    state.pushSubscription = null;
+    updateSidebarPushStatus();
+    if (backendOk) {
+      showToast("🔕 已停用並退訂雲端背景推播，雲端警報已一併移除。");
+    } else {
+      showToast(`⚠️ 已取消本機推播訂閱，但雲端退訂失敗（${backendErr}）。`);
+    }
+    return true;
+  }
+
+  async function syncAlertToCloud(product, rule, { silent = false } = {}) {
     if (!state.pushSubscription || !product || !rule) return false;
     try {
       const endpoint = state.pushSubscription.endpoint;
-      await fetch(`${CLOUD_API_BASE}/api/push/alerts`, {
+      const resp = await fetch(`${CLOUD_API_BASE}/api/push/alerts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -406,31 +550,51 @@
           productKey: product.productKey || product.id,
           productName: product.name,
           queryKeyword: product.queryKeyword || product.name,
-          imageUrl: product.image || "",
+          imageUrl: safeImageUrl(product.image, ""),
           targetPrice: rule.targetPrice || 0,
           enableTarget: Boolean(rule.enableTarget),
           enableDeal: Boolean(rule.enableDeal),
           minDiscountPct: rule.minDiscountPct || 5
         })
       });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        if (!silent) {
+          showToast("⚠️ 雲端警報同步失敗：" + (errData.error || `HTTP ${resp.status}`));
+        }
+        return false;
+      }
       return true;
     } catch {
+      if (!silent) showToast("⚠️ 雲端警報同步失敗：網路連線異常，已先儲存於本機。");
       return false;
     }
   }
 
-  async function deleteAlertFromCloud(productId) {
-    if (!state.pushSubscription) return;
+  async function deleteAlertFromCloud(productId, { silent = false } = {}) {
+    if (!state.pushSubscription) return true;
     try {
       const ep = state.pushSubscription.endpoint;
       const id = `${ep}::${productId}`;
-      await fetch(`${CLOUD_API_BASE}/api/push/alerts?id=${encodeURIComponent(id)}&endpoint=${encodeURIComponent(ep)}`, {
-        method: "DELETE"
-      });
-    } catch {}
+      const resp = await fetch(
+        `${CLOUD_API_BASE}/api/push/alerts?id=${encodeURIComponent(id)}&endpoint=${encodeURIComponent(ep)}`,
+        { method: "DELETE" }
+      );
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        if (!silent) {
+          showToast("⚠️ 雲端警報移除失敗：" + (errData.error || `HTTP ${resp.status}`));
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      if (!silent) showToast("⚠️ 無法連線刪除雲端警報，請恢復網路後重新檢查推播狀態。");
+      return false;
+    }
   }
 
-  async function sendCloudPushTest(customPayload = {}) {
+  async function sendCloudPushTest() {
     let sub = state.pushSubscription;
     if (!sub) sub = await enableCloudWebPush();
     if (!sub) return false;
@@ -438,13 +602,18 @@
       const r = await fetch(`${CLOUD_API_BASE}/api/push/test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: sub.endpoint, ...customPayload })
+        body: JSON.stringify({ endpoint: sub.endpoint })
       });
+      const data = await r.json().catch(() => ({}));
       if (r.ok) {
         showToast("🚀 已由 Cloudflare 雲端送出真實加密背景推播通知！");
         return true;
       }
-      showToast("⚠️ 推播伺服器回傳異常（HTTP " + r.status + "）");
+      if (r.status === 429) {
+        showToast("⏳ " + (data.error || "推播測試過於頻繁，請稍候再試！"));
+        return false;
+      }
+      showToast("⚠️ 推播測試失敗：" + (data.error || `HTTP ${r.status}`));
       return false;
     } catch {
       showToast("⚠️ 無法連線至雲端推播伺服器");
@@ -453,10 +622,28 @@
   }
 
   async function runCloudCheckNow() {
-    showToast("☁️ 正在請 Cloudflare 雲端巡檢所有追蹤商品即時售價…");
+    let sub = state.pushSubscription;
+    if (!sub) {
+      showToast("ℹ️ 請先啟用雲端背景推播，再執行裝置巡檢。");
+      return;
+    }
+    showToast("☁️ 正在請 Cloudflare 雲端巡檢本裝置追蹤商品即時售價…");
     try {
-      const r = await fetch(`${CLOUD_API_BASE}/api/push/run-check`, { method: "POST" });
-      const d = await r.json();
+      const r = await fetch(`${CLOUD_API_BASE}/api/push/run-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: sub.endpoint })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast("⚠️ 雲端巡檢失敗：" + (d.error || `HTTP ${r.status}`));
+        return;
+      }
+      if (d.cooledDown) {
+        const sec = Number(d.retryAfterSec || 60);
+        showToast(`⏳ 雲端巡檢冷卻中，請於 ${sec} 秒後再試！`);
+        return;
+      }
       showToast(`✅ 雲端巡檢完成：已檢查 ${d.checked || 0} 項追蹤，發出 ${d.pushed || 0} 則真實背景推播。`);
     } catch {
       showToast("⚠️ 雲端巡檢請求失敗，請稍後再試");
@@ -484,7 +671,7 @@
   async function loadStaticSnapshot() {
     if (state.snapshotData) return state.snapshotData;
     try {
-      const r = await fetch("./live-snapshot.json?v=20261225-14", { cache: "no-cache" });
+      const r = await fetch("./live-snapshot.json?v=20261225-17", { cache: "no-cache" });
       if (r.ok) {
         state.snapshotData = await r.json();
         return state.snapshotData;
@@ -532,6 +719,8 @@
     state.loading = true;
     state.fallbackUsed = null;
     state.selectedBrand = "";
+    state.selectedBrandLabel = "";
+    state.liveJumpExpanded = false;
     el.fallbackHintBanner.classList.add("hidden");
 
     const q = state.query.trim();
@@ -596,13 +785,55 @@
     return Math.min(...offers.map((o) => o.price));
   }
 
-  function matchesOfferFilters(offer) {
+  const FALLBACK_ACCESSORY_RE = /(?:保護套|保護殼|手機殼|耳機殼|磁吸殼|防摔殼|保護貼|玻璃貼|鏡頭貼|鏡頭底座貼|保貼|螢幕貼|防塵塞|吊飾|掛繩|耳掛|替換耳塞|單耳|遺失替換|耳機套|充電線|傳輸線|數據線|轉接頭|轉接線|轉接器|音源線|集線器|墨水|碳粉|色帶|標籤帶|替換刷頭|刷頭|濾網|濾芯|濾心|hepa|活性碳|集塵袋|拖布|抹布|邊刷|滾刷|內鍋|烤盤|烘焙紙|除臭模組|清潔劑|副廠吹嘴|副廠風嘴|衛生紙架|衛生紙盒|衛生紙套|專用袋|收納包|收納盒|支架|底座|手寫筆|觸控筆|電容筆)/i;
+  const ATTACHED_ACC_RE = /(?:附|含|贈|送|搭|加贈|配)\s*(?:濾網|hepa|活性碳|保護殼|保護套|保護貼|內鍋|烤盤|烘焙紙|支架|吹嘴|刷頭|收納包|充電線)/gi;
+  const FALLBACK_REFURB_RE = /(?:福利品|拆封品|展示品|展示機|二手|整新機|整新品|良品|出清福利|開箱福利|ng品|瑕疵品|認證中古|cp認證)/i;
+
+  function isUserAskingAccessory(q) {
+    const qLow = String(q || "").trim().toLowerCase();
+    if (!qLow) return false;
+    const cleaned = qLow
+      .replace(/(?:附|含|贈|送|搭|配)\s*(?:濾網|hepa|活性碳|保護殼|保護套|保護貼|內鍋|耳塞|刷頭)/gi, "")
+      .replace(/(?:無線|有線|紫外線|紅外線|防線|無線電)/g, "");
+    return [
+      "保護套", "保護殼", "手機殼", "耳機殼", "磁吸殼", "保護貼", "玻璃貼",
+      "濾網", "濾芯", "濾心", "hepa", "活性碳", "耗材",
+      "充電線", "傳輸線", "電源線", "音源線", "數據線",
+      "墨水", "碳粉", "刷頭", "集塵袋", "防塵塞", "內鍋", "衛生紙架", "衛生紙盒", "衛生紙套"
+    ].some((w) => cleaned.includes(w));
+  }
+
+  function isProductAccessory(product) {
+    if (product.isAccessory === true) return true;
+    const title = String(product.name || "");
+    const stripped = title.replace(ATTACHED_ACC_RE, "");
+    if (!FALLBACK_ACCESSORY_RE.test(stripped)) return false;
+    if (/(?:適用|專用|替換|副廠|相容|for\s)/i.test(stripped)) return true;
+    const coreEnd = stripped.replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "").trim();
+    if (!FALLBACK_ACCESSORY_RE.test(coreEnd)) return false;
+    if (/(?:不鏽鋼內鍋電鍋|內鍋電鍋|陶瓷內鍋電子鍋|附濾網清淨機)/i.test(coreEnd)) return false;
+    return true;
+  }
+
+  function isProductRefurbished(product) {
+    if (product.isRefurbished === true) return true;
+    return FALLBACK_REFURB_RE.test(String(product.name || ""));
+  }
+
+  function getBrandKey(product) {
+    if (product.brandKey) return String(product.brandKey).trim().toLowerCase();
+    const b = String(product.brand || "").trim();
+    if (!b || b.length > 18) return "";
+    return b.toLowerCase().replace(/\s+/g, "");
+  }
+
+  function matchesOfferFilters(offer, { ignoreStore = false } = {}) {
     if (offer.stockStatus !== "in_stock") return false;
-    if (!state.selectedStores.has(offer.storeId)) return false;
+    if (!ignoreStore && !state.selectedStores.has(offer.storeId)) return false;
     if (state.fastShipOnly && !offer.fastShip) return false;
-    if (state.freeShipOnly && offer.shipping > 0) return false;
+    if (state.freeShipOnly && Number(offer.shipping || 0) > 0) return false;
     if (state.officialOnly && !offer.official) return false;
-    const effPrice = state.creditCardId === "none" ? offer.price : computeOfferNet(offer).netPrice;
+    const effPrice = computeOfferNet(offer).netPrice;
     if (state.minPrice !== null && effPrice < state.minPrice) return false;
     if (state.maxPrice !== null && effPrice > state.maxPrice) return false;
     return true;
@@ -611,31 +842,29 @@
   function getProcessedProducts(ignoreBrand = false) {
     const list = [];
     const qLow = state.query.trim().toLowerCase();
-    const userAskedAccessory = ["保護套", "保護殼", "保護貼", "濾網", "耗材", "線", "墨水", "碳粉"].some((w) => qLow.includes(w));
-    const userAskedRefurb = ["福利品", "二手", "展示品"].some((w) => qLow.includes(w));
+    const userAskedAccessory = isUserAskingAccessory(qLow);
+    const userAskedRefurb = ["福利品", "二手", "展示品", "展示機", "整新"].some((w) => qLow.includes(w));
 
     for (const product of state.liveProducts) {
       if (state.specialDealOnly && !product.isSpecialDeal) continue;
-      if (state.excludeAccessories && !userAskedAccessory && product.isAccessory) continue;
-      if (state.excludeRefurbished && !userAskedRefurb && product.isRefurbished) continue;
-      if (!ignoreBrand && state.selectedBrand && product.brand !== state.selectedBrand) continue;
+      if (state.excludeAccessories && !userAskedAccessory && isProductAccessory(product)) continue;
+      if (state.excludeRefurbished && !userAskedRefurb && isProductRefurbished(product)) continue;
+      if (!ignoreBrand && state.selectedBrand && getBrandKey(product) !== state.selectedBrand) continue;
 
       const filteredOffers = (product.offers || [])
-        .filter(matchesOfferFilters)
-        .sort((a, b) => {
-          const pa = state.creditCardId === "none" ? a.price : computeOfferNet(a).netPrice;
-          const pb = state.creditCardId === "none" ? b.price : computeOfferNet(b).netPrice;
-          return pa - pb;
-        });
+        .filter((o) => matchesOfferFilters(o))
+        .sort((a, b) => computeOfferNet(a).netPrice - computeOfferNet(b).netPrice || a.price - b.price);
       if (filteredOffers.length === 0) continue;
 
-      const rawPrices = filteredOffers.map((o) => o.price);
       const netInfos = filteredOffers.map((o) => computeOfferNet(o));
       const bestNet = netInfos[0];
-      const minPrice = Math.min(...rawPrices);
+      const primaryOffer = filteredOffers[0];
+      const rawPrices = filteredOffers.map((o) => o.price);
+      const minPrice = primaryOffer.price;
       const maxPrice = Math.max(...rawPrices);
-      const sortPrice = state.creditCardId === "none" ? minPrice : bestNet.netPrice;
-      const savings = Math.max((product.msrp || minPrice) - minPrice, maxPrice - minPrice, 0);
+      const sortPrice = bestNet.netPrice;
+      const maxNetPrice = Math.max(...netInfos.map((n) => n.netPrice));
+      const savings = Math.max((product.msrp || primaryOffer.price) - primaryOffer.price, maxPrice - primaryOffer.price, 0);
 
       list.push({
         product,
@@ -644,6 +873,8 @@
         inStockCount: filteredOffers.length,
         minPrice,
         maxPrice,
+        minNetPrice: bestNet.netPrice,
+        maxNetPrice,
         sortPrice,
         savings,
         popularityScore: product.popularityScore || 10
@@ -653,9 +884,9 @@
     list.sort((a, b) => {
       switch (state.sortBy) {
         case "price_asc":
-          return a.sortPrice - b.sortPrice;
+          return a.sortPrice - b.sortPrice || a.minPrice - b.minPrice;
         case "price_desc":
-          return b.sortPrice - a.sortPrice;
+          return b.sortPrice - a.sortPrice || b.minPrice - a.minPrice;
         case "savings_desc":
           return b.savings - a.savings || a.sortPrice - b.sortPrice;
         case "stores_desc":
@@ -678,20 +909,20 @@
           product: item.product,
           offer,
           net,
-          isBestInProduct: offer.price === item.minPrice,
+          isBestInProduct: net.netPrice === item.bestNet.netPrice,
           popularityScore: item.popularityScore
         });
       }
     }
 
     flat.sort((a, b) => {
-      const pa = state.creditCardId === "none" ? a.offer.price : a.net.netPrice;
-      const pb = state.creditCardId === "none" ? b.offer.price : b.net.netPrice;
+      const pa = a.net.netPrice;
+      const pb = b.net.netPrice;
       switch (state.sortBy) {
         case "price_asc":
-          return pa - pb;
+          return pa - pb || a.offer.price - b.offer.price;
         case "price_desc":
-          return pb - pa;
+          return pb - pa || b.offer.price - a.offer.price;
         case "savings_desc":
           return ((b.product.msrp || b.offer.price) - b.offer.price) - ((a.product.msrp || a.offer.price) - a.offer.price);
         case "stores_desc":
@@ -775,7 +1006,7 @@
             return `
               <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isLast ? 4.5 : 3}" fill="${isLast ? "#ea580c" : isReal ? "#059669" : "#1d4ed8"}" stroke="#ffffff" stroke-width="1.5" />
               ${showLabel ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 8).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="${isLast ? "800" : "600"}" fill="${isLast ? "#ea580c" : "#475569"}">$${c.val.toLocaleString("zh-TW")}</text>` : ""}
-              ${c.label ? `<text x="${c.x.toFixed(1)}" y="${height - 4}" text-anchor="middle" font-size="10" fill="#64748b">${c.label}</text>` : ""}
+              ${c.label ? `<text x="${c.x.toFixed(1)}" y="${height - 4}" text-anchor="middle" font-size="10" fill="#64748b">${escapeHtml(c.label)}</text>` : ""}
             `;
           })
           .join("")}
@@ -798,16 +1029,40 @@
     const itemsNoBrand = getProcessedProducts(true);
     const brandMap = new Map();
     for (const it of itemsNoBrand) {
-      const b = (it.product.brand || "").trim();
-      if (b && b.length <= 18 && it.product.brandKey) {
-        brandMap.set(b, (brandMap.get(b) || 0) + 1);
+      const key = getBrandKey(it.product);
+      const label = String(it.product.brand || "").trim();
+      if (!key || !label || label.length > 18) continue;
+      const existing = brandMap.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (label.length < existing.label.length) existing.label = label;
+      } else {
+        brandMap.set(key, { key, label, count: 1 });
       }
     }
-    const sortedBrands = [...brandMap.entries()]
-      .sort((a, b) => b[1] - a[1])
+    const sortedBrands = [...brandMap.values()]
+      .sort((a, b) => b.count - a.count)
       .slice(0, 12);
 
+    if (state.selectedBrand) {
+      const matched = brandMap.get(state.selectedBrand);
+      if (!matched) {
+        state.selectedBrand = "";
+        state.selectedBrandLabel = "";
+      } else {
+        state.selectedBrandLabel = matched.label;
+        if (sortedBrands.length >= 2 && !sortedBrands.some((b) => b.key === matched.key)) {
+          sortedBrands.pop();
+          sortedBrands.push(matched);
+        }
+      }
+    }
+
     if (sortedBrands.length < 2) {
+      if (state.selectedBrand && !brandMap.has(state.selectedBrand)) {
+        state.selectedBrand = "";
+        state.selectedBrandLabel = "";
+      }
       el.brandPillsBar.classList.add("hidden");
       el.brandPillsBar.innerHTML = "";
       return;
@@ -815,11 +1070,11 @@
 
     el.brandPillsBar.classList.remove("hidden");
     el.brandPillsBar.innerHTML = [
-      `<button type="button" class="brand-pill ${!state.selectedBrand ? "active" : ""}" data-brand="">全部品牌</button>`,
+      `<button type="button" class="brand-pill ${!state.selectedBrand ? "active" : ""}" data-brand="" data-brand-label="">全部品牌</button>`,
       ...sortedBrands.map(
-        ([brand, cnt]) => `
-          <button type="button" class="brand-pill ${state.selectedBrand === brand ? "active" : ""}" data-brand="${escapeHtml(brand)}">
-            ${escapeHtml(brand)} <span style="opacity:0.7;font-size:11px;">(${cnt})</span>
+        (b) => `
+          <button type="button" class="brand-pill ${state.selectedBrand === b.key ? "active" : ""}" data-brand="${escapeHtml(b.key)}" data-brand-label="${escapeHtml(b.label)}">
+            ${escapeHtml(b.label)} <span style="opacity:0.7;font-size:11px;">(${b.count})</span>
           </button>
         `
       )
@@ -829,10 +1084,19 @@
   function renderStoreFilters() {
     const counts = {};
     for (const sid of Object.keys(STORES)) counts[sid] = 0;
+    const qLow = state.query.trim().toLowerCase();
+    const userAskedAccessory = isUserAskingAccessory(qLow);
+    const userAskedRefurb = ["福利品", "二手", "展示品", "展示機", "整新"].some((w) => qLow.includes(w));
+
     for (const product of state.liveProducts) {
       if (state.specialDealOnly && !product.isSpecialDeal) continue;
+      if (state.excludeAccessories && !userAskedAccessory && isProductAccessory(product)) continue;
+      if (state.excludeRefurbished && !userAskedRefurb && isProductRefurbished(product)) continue;
+      if (state.selectedBrand && getBrandKey(product) !== state.selectedBrand) continue;
       for (const offer of product.offers || []) {
-        if (offer.stockStatus === "in_stock") counts[offer.storeId] = (counts[offer.storeId] || 0) + 1;
+        if (matchesOfferFilters(offer, { ignoreStore: true })) {
+          counts[offer.storeId] = (counts[offer.storeId] || 0) + 1;
+        }
       }
     }
 
@@ -847,7 +1111,7 @@
       .map(
         (store) => `
           <label class="check-row" style="${counts[store.id] === 0 && state.liveMode ? "opacity:0.68;" : ""}">
-            <input type="checkbox" class="store-checkbox" value="${store.id}" ${state.selectedStores.has(store.id) ? "checked" : ""} />
+            <input type="checkbox" class="store-checkbox" value="${escapeHtml(store.id)}" ${state.selectedStores.has(store.id) ? "checked" : ""} />
             <span class="store-dot" style="background:${store.color}"></span>
             <span>${escapeHtml(store.name)}</span>
             <span class="store-offer-count">${counts[store.id] > 0 ? counts[store.id] : "直達"}</span>
@@ -868,13 +1132,35 @@
     }
 
     el.liveJumpPanel.classList.remove("hidden");
+    el.liveJumpPanel.classList.toggle("mobile-expanded", state.liveJumpExpanded);
+    if (el.toggleLiveJumpBtn) {
+      el.toggleLiveJumpBtn.setAttribute("aria-expanded", state.liveJumpExpanded ? "true" : "false");
+      el.toggleLiveJumpBtn.textContent = state.liveJumpExpanded ? "收合 12 站 ▴" : "展開全部 12 站 ▾";
+    }
     el.liveJumpKeyword.textContent = kw;
+
+    if (el.liveJumpMobilePills) {
+      const quickIds = ["momo", "coupang", "shopee"];
+      el.liveJumpMobilePills.innerHTML = quickIds
+        .map((id) => STORES[id])
+        .filter(Boolean)
+        .map(
+          (store) => `
+            <a class="live-jump-mobile-pill" href="${escapeHtml(safeHttpUrl(store.searchUrl(kw)))}" target="_blank" rel="noopener noreferrer">
+              <span class="store-dot" style="background:${store.color}"></span>
+              <span>${escapeHtml(store.id === "momo" ? "momo" : store.id === "coupang" ? "酷澎" : "蝦皮")} ↗</span>
+            </a>
+          `
+        )
+        .join("");
+    }
+
     const jumpOrder = ["momo", "coupang", "shopee", "pchome", "yahoo", "etmall", "eslite", "carrefour", "books", "rakuten", "elife", "senao"];
     const orderedJump = jumpOrder.map((id) => STORES[id]).filter(Boolean);
     el.liveJumpGrid.innerHTML = orderedJump
       .map(
         (store) => `
-          <a class="live-jump-card" href="${store.searchUrl(kw)}" target="_blank" rel="noopener noreferrer">
+          <a class="live-jump-card" href="${escapeHtml(safeHttpUrl(store.searchUrl(kw)))}" target="_blank" rel="noopener noreferrer">
             <span class="live-jump-store">
               <span class="store-dot" style="background:${store.color}"></span>
               <span class="live-jump-store-name">${escapeHtml(store.badgeText || store.name)}</span>
@@ -890,10 +1176,12 @@
     const chips = [];
     if (state.query.trim()) chips.push({ label: `搜尋：${state.query.trim()}`, action: "clearQuery" });
     else if (state.category !== "全部商品") chips.push({ label: `分類：${state.category}`, action: "clearCategory" });
-    if (state.selectedBrand) chips.push({ label: `品牌：${state.selectedBrand}`, action: "clearBrand" });
+    if (state.selectedBrand) chips.push({ label: `品牌：${state.selectedBrandLabel || state.selectedBrand}`, action: "clearBrand" });
     if (state.creditCardId !== "none") {
-      const c = CREDIT_CARDS[state.creditCardId];
-      chips.push({ label: `💳 ${c.id === "custom" ? `自訂回饋 ${state.customCardRate}%` : c.shortName}`, action: "clearCard" });
+      const c = CREDIT_CARDS[state.creditCardId] || CREDIT_CARDS.none;
+      if (c.id !== "none") {
+        chips.push({ label: `💳 ${c.id === "custom" ? `自訂回饋 ${state.customCardRate}%` : c.shortName}`, action: "clearCard" });
+      }
     }
     if (state.specialDealOnly) chips.push({ label: "🔥 限時特價中", action: "clearDeal" });
     if (state.fastShipOnly) chips.push({ label: "24h / 快速到貨", action: "clearFast" });
@@ -936,9 +1224,9 @@
   function renderResults() {
     syncViewButtons();
     renderCategories();
-    renderStoreFilters();
     renderLiveJumpPanel();
     renderBrandPills();
+    renderStoreFilters();
     renderActiveFilters();
 
     if (state.fallbackUsed && state.query.trim()) {
@@ -987,16 +1275,19 @@
 
     el.resultsContainer.innerHTML = items
       .map((item) => {
-        const { product, offers, bestNet, inStockCount, minPrice, savings } = item;
+        const { product, offers, bestNet, inStockCount, savings } = item;
         const isSaved = state.watchlist.has(product.id);
         const primaryOffer = offers[0];
         const primaryStore = STORES[primaryOffer.storeId] || STORES.pchome;
-        const showNet = cardCfg.id !== "none" && bestNet.cardReward > 0;
+        const showNet = cardCfg.id !== "none" && (bestNet.cardReward > 0 || bestNet.shipping > 0);
+        const cardLabel = getCardBadgeLabel(cardCfg, bestNet);
+        const imgSrc = escapeHtml(safeImageUrl(product.image));
+        const offerHref = escapeHtml(safeHttpUrl(primaryOffer.url));
 
         return `
           <article class="compact-card" data-pid="${escapeHtml(product.id)}">
             <div class="compact-media" data-open-modal="${escapeHtml(product.id)}">
-              <img src="${escapeHtml(product.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
+              <img src="${imgSrc}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
               ${product.isAtHistoricLow ? `<span class="badge-save" style="background:#059669;">🏆 歷史新低</span>` : savings > 0 ? `<span class="badge-save num">省$${savings.toLocaleString()}</span>` : ""}
               <button type="button" class="btn-heart ${isSaved ? "saved" : ""}" data-toggle-watch="${escapeHtml(product.id)}" title="${isSaved ? "取消追蹤" : "加入追蹤"}">${isSaved ? "♥" : "♡"}</button>
               <span class="badge-instock-count">${inStockCount > 1 ? `${inStockCount}站比價` : escapeHtml(primaryStore.badgeText)}</span>
@@ -1004,12 +1295,18 @@
             <div class="compact-body">
               <h3 class="compact-title" data-open-modal="${escapeHtml(product.id)}">${escapeHtml(product.name)}</h3>
               <div class="compact-price-row">
-                <span class="compact-price num">${formatNT(minPrice)}</span>
+                <span class="compact-price num">${formatNT(bestNet.netPrice)}</span>
               </div>
-              ${showNet ? `<span class="net-price-pill num" style="font-size:10.5px;padding:1px 6px;">💳 到手 ${formatNT(bestNet.netPrice)}</span>` : ""}
+              ${
+                showNet
+                  ? `<span class="net-price-pill num" style="font-size:10.5px;padding:1px 6px;">💳 ${escapeHtml(cardLabel)}${bestNet.shipping > 0 ? ` 含運$${bestNet.shipping}` : ""}・標價${formatNT(primaryOffer.price)}</span>`
+                  : bestNet.shipping > 0
+                  ? `<span class="net-price-pill num" style="font-size:10.5px;padding:1px 6px;">📦 含運$${bestNet.shipping}・標價${formatNT(primaryOffer.price)}</span>`
+                  : ""
+              }
               <div class="compact-footer">
                 <span class="store-pill" style="background:${primaryStore.color};font-size:10.5px;padding:2px 6px;">${escapeHtml(primaryStore.badgeText)}</span>
-                <a class="mini-go-link" href="${escapeHtml(primaryOffer.url)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;padding:2px 6px;">購買 ↗</a>
+                <a class="mini-go-link" href="${offerHref}" target="_blank" rel="noopener noreferrer" style="font-size:11px;padding:2px 6px;">購買 ↗</a>
               </div>
             </div>
           </article>
@@ -1025,19 +1322,33 @@
 
     el.resultsContainer.innerHTML = items
       .map((item) => {
-        const { product, offers, bestNet, inStockCount, minPrice, maxPrice, savings } = item;
+        const { product, offers, bestNet, inStockCount, minNetPrice, maxNetPrice, savings } = item;
         const isSaved = state.watchlist.has(product.id);
         const rule = state.alerts[product.id];
-        const hasAlert = rule && (rule.enableTarget || rule.enableDeal);
+        const hasAlert = isSaved && Boolean(rule && (rule.enableTarget || rule.enableDeal));
         const topOffers = offers.slice(0, 3);
         const primaryOffer = offers[0];
         const primaryStore = STORES[primaryOffer.storeId] || STORES.pchome;
-        const showNet = cardCfg.id !== "none" && bestNet.cardReward > 0;
+        const showNet = cardCfg.id !== "none" && (bestNet.cardReward > 0 || bestNet.shipping > 0);
+        const cardLabel = getCardBadgeLabel(cardCfg, bestNet);
+        const imgSrc = escapeHtml(safeImageUrl(product.image));
+        const priceHeading = showNet
+          ? `💳 刷 ${escapeHtml(cardLabel)} 最低到手價`
+          : bestNet.shipping > 0
+          ? "即時現貨最低價（含運）"
+          : "即時現貨最低價";
+        const netBreakdown = [
+          `標價 ${formatNT(primaryOffer.price)}`,
+          bestNet.shipping > 0 ? `＋運$${bestNet.shipping}` : "",
+          bestNet.cardReward > 0 ? `－回饋$${bestNet.cardReward}` : ""
+        ]
+          .filter(Boolean)
+          .join("");
 
         return `
           <article class="product-card" data-pid="${escapeHtml(product.id)}">
             <div class="card-media" data-open-modal="${escapeHtml(product.id)}">
-              <img src="${escapeHtml(product.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
+              <img src="${imgSrc}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
               ${product.isAtHistoricLow ? `<span class="badge-save" style="background:#059669;">🏆 創歷史新低</span>` : savings > 0 ? `<span class="badge-save num">省 ${formatNT(savings)}</span>` : `<span class="badge-save" style="background:linear-gradient(135deg,#0f3d73,#1d4ed8);">🔥 人氣熱銷</span>`}
               <button type="button" class="btn-heart ${isSaved ? "saved" : ""}" data-toggle-watch="${escapeHtml(product.id)}" title="${isSaved ? "取消追蹤" : "加入追蹤與降價提醒"}">${isSaved ? "♥" : "♡"}</button>
               <span class="badge-instock-count">● ${inStockCount > 1 ? `${inStockCount} 間現貨比價` : `${escapeHtml(primaryStore.name)} 現貨`}</span>
@@ -1061,12 +1372,12 @@
 
               <div class="price-highlight-box">
                 <div>
-                  <span class="price-label">即時現貨最低價</span>
-                  <div class="price-main num"><small>NT$</small>${minPrice.toLocaleString("zh-TW")}</div>
+                  <span class="price-label">${priceHeading}</span>
+                  <div class="price-main num"><small>NT$</small>${bestNet.netPrice.toLocaleString("zh-TW")}</div>
                   ${
-                    showNet
-                      ? `<span class="net-price-pill num">💳 刷${escapeHtml(cardCfg.shortName)} 到手 ${formatNT(bestNet.netPrice)}（回饋$${bestNet.cardReward}）</span>`
-                      : `<div class="price-range-sub num">${maxPrice > minPrice ? `即時價位 $${minPrice.toLocaleString()} ~ $${maxPrice.toLocaleString()}` : product.msrp > minPrice ? `原價 ${formatNT(product.msrp)}` : escapeHtml(primaryOffer.stockNote)}</div>`
+                    showNet || bestNet.shipping > 0
+                      ? `<span class="net-price-pill num">${escapeHtml(netBreakdown)}</span>`
+                      : `<div class="price-range-sub num">${maxNetPrice > minNetPrice ? `即時價位 $${minNetPrice.toLocaleString()} ~ $${maxNetPrice.toLocaleString()}` : product.msrp > primaryOffer.price ? `原價 ${formatNT(product.msrp)}` : escapeHtml(primaryOffer.stockNote)}</div>`
                   }
                 </div>
                 <div class="sparkline-box">
@@ -1079,16 +1390,24 @@
                 ${topOffers
                   .map((offer, idx) => {
                     const store = STORES[offer.storeId] || STORES.pchome;
+                    const rowNet = computeOfferNet(offer);
                     const isBest = idx === 0;
+                    const shipTag = offer.isSpecialDeal
+                      ? "🔥特價"
+                      : offer.fastShip
+                      ? offer.storeId === "pchome"
+                        ? "⚡24h"
+                        : "⚡快配"
+                      : "現貨";
                     return `
                       <div class="mini-offer-row ${isBest ? "is-best" : ""}" title="${escapeHtml(offer.name || product.name)}">
                         <div class="mini-offer-left">
                           <span class="store-pill" style="background:${store.color}">${escapeHtml(store.badgeText)}</span>
-                          <span class="mini-offer-tag">${offer.isSpecialDeal ? "🔥特價" : offer.fastShip ? "快速到貨" : "現貨"}</span>
+                          <span class="mini-offer-tag">${shipTag}</span>
                         </div>
                         <div class="mini-offer-right">
-                          <span class="mini-offer-price num">${formatNT(offer.price)}</span>
-                          <a class="mini-go-link" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer">前往 ↗</a>
+                          <span class="mini-offer-price num">${formatNT(rowNet.netPrice)}</span>
+                          <a class="mini-go-link" href="${escapeHtml(safeHttpUrl(offer.url))}" target="_blank" rel="noopener noreferrer">前往 ↗</a>
                         </div>
                       </div>
                     `;
@@ -1098,9 +1417,9 @@
 
               <div class="card-quick-compare">
                 <span class="quick-compare-label">快速比價：</span>
-                <a class="quick-pill" href="${STORES.momo.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">momo ↗</a>
-                <a class="quick-pill" href="${STORES.coupang.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">酷澎 ↗</a>
-                <a class="quick-pill" href="${STORES.shopee.searchUrl(product.queryKeyword || product.name)}" target="_blank" rel="noopener noreferrer">蝦皮 ↗</a>
+                <a class="quick-pill" href="${escapeHtml(safeHttpUrl(STORES.momo.searchUrl(product.queryKeyword || product.name)))}" target="_blank" rel="noopener noreferrer">momo ↗</a>
+                <a class="quick-pill" href="${escapeHtml(safeHttpUrl(STORES.coupang.searchUrl(product.queryKeyword || product.name)))}" target="_blank" rel="noopener noreferrer">酷澎 ↗</a>
+                <a class="quick-pill" href="${escapeHtml(safeHttpUrl(STORES.shopee.searchUrl(product.queryKeyword || product.name)))}" target="_blank" rel="noopener noreferrer">蝦皮 ↗</a>
               </div>
 
               <button type="button" class="card-footer-btn" data-open-modal="${escapeHtml(product.id)}">
@@ -1122,11 +1441,14 @@
     el.resultsContainer.innerHTML = flat
       .map(({ product, offer, net, isBestInProduct }) => {
         const store = STORES[offer.storeId] || STORES.pchome;
-        const showNet = cardCfg.id !== "none" && net.cardReward > 0;
+        const showNet = cardCfg.id !== "none" && (net.cardReward > 0 || net.shipping > 0);
+        const cardLabel = getCardBadgeLabel(cardCfg, net);
+        const imgSrc = escapeHtml(safeImageUrl(product.image));
+        const offerHref = escapeHtml(safeHttpUrl(offer.url));
         return `
           <article class="flat-offer-card">
             <div class="flat-thumb" data-open-modal="${escapeHtml(product.id)}">
-              <img src="${escapeHtml(product.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
+              <img src="${imgSrc}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" loading="lazy" />
             </div>
             <div>
               <div class="flat-info-top">
@@ -1137,14 +1459,14 @@
               <h3 class="flat-title" data-open-modal="${escapeHtml(product.id)}">${escapeHtml(offer.name || product.name)}</h3>
               <div class="flat-badges">
                 <span class="perk-chip green">✅ ${escapeHtml(offer.stockNote)}</span>
-                ${offer.shipping === 0 ? `<span class="perk-chip">免運</span>` : `<span class="perk-chip">運費 $${offer.shipping}</span>`}
-                ${showNet ? `<span class="perk-chip green">💳 刷卡回饋 $${net.cardReward}・到手 ${formatNT(net.netPrice)}</span>` : ""}
+                ${net.shipping === 0 ? `<span class="perk-chip">免運</span>` : `<span class="perk-chip">運費 $${net.shipping}</span>`}
+                ${showNet ? `<span class="perk-chip green">💳 ${escapeHtml(cardLabel)}${net.cardReward > 0 ? ` 回饋 $${net.cardReward}` : ""}・到手 ${formatNT(net.netPrice)}</span>` : ""}
               </div>
             </div>
             <div class="flat-action-col">
-              <div class="flat-price num">${formatNT(showNet ? net.netPrice : offer.price)}</div>
-              <div class="flat-ship-note">${showNet ? `原價 ${formatNT(offer.price)}` : offer.shipping === 0 ? "免運費" : `含運 ${formatNT(offer.price + offer.shipping)}`}</div>
-              <a class="btn-buy-cta" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer">前往購買 ↗</a>
+              <div class="flat-price num">${formatNT(net.netPrice)}</div>
+              <div class="flat-ship-note">${showNet ? `標價 ${formatNT(offer.price)}${net.shipping > 0 ? `＋運$${net.shipping}` : ""}` : net.shipping === 0 ? "免運費" : `標價 ${formatNT(offer.price)}＋運$${net.shipping}`}</div>
+              <a class="btn-buy-cta" href="${offerHref}" target="_blank" rel="noopener noreferrer">前往購買 ↗</a>
             </div>
           </article>
         `;
@@ -1185,43 +1507,58 @@
     let triggeredCount = 0;
 
     for (const product of productsPool) {
+      if (!state.watchlist.has(product.id)) continue;
       const rule = state.alerts[product.id];
-      if (!rule || !rule.enableTarget || !rule.targetPrice) continue;
+      if (!rule || (!rule.enableTarget && !rule.enableDeal)) continue;
       const inStockOffers = getInStockOffers(product);
       if (inStockOffers.length === 0) continue;
 
-      const bestOffer = inStockOffers.reduce((a, b) => (a.price <= b.price ? a : b), inStockOffers[0]);
-      if (bestOffer.price <= rule.targetPrice) {
-        const dedupeKey = `${product.id}::${bestOffer.price}::${rule.targetPrice}`;
-        if (state.notifications.some((n) => n.dedupeKey === dedupeKey)) continue;
+      const bestOffer = inStockOffers.reduce(
+        (a, b) => (computeOfferNet(a).netPrice <= computeOfferNet(b).netPrice ? a : b),
+        inStockOffers[0]
+      );
+      const targetHit = Boolean(rule.enableTarget && rule.targetPrice > 0 && bestOffer.price <= rule.targetPrice);
+      const msrp = Number(product.msrp || 0);
+      const discountPct = msrp > bestOffer.price ? Math.round(((msrp - bestOffer.price) / msrp) * 100) : 0;
+      const minPct = Number(rule.minDiscountPct || 5);
+      const dealHit = Boolean(rule.enableDeal && (discountPct >= minPct || (product.isSpecialDeal && bestOffer.isSpecialDeal)));
 
-        const store = STORES[bestOffer.storeId] || STORES.pchome;
-        const nowStr = new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-        const notif = {
-          id: "nf_real_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-          dedupeKey,
-          productId: product.id,
-          title: product.name,
-          image: product.image || "./assets/icon-192.png",
-          storeName: store.fullName,
-          storeColor: store.color,
-          oldPrice: product.msrp || bestOffer.price,
-          newPrice: bestOffer.price,
-          badge: "🎯 真實到價提醒",
-          summary: `${store.name} 目前即時現貨價 ${formatNT(bestOffer.price)}，已達目標價 ${formatNT(rule.targetPrice)}！`,
-          reasonText: `📉 即時售價 ${formatNT(bestOffer.price)} ≤ 目標價 ${formatNT(rule.targetPrice)}（真實命中）`,
-          url: bestOffer.url,
-          verifiedAt: nowStr,
-          deliveryChannel: state.pushSubscription ? "雲端 Web Push + 站內通知" : "站內即時通知",
-          read: false
-        };
+      if (!targetHit && !dealHit) continue;
 
-        state.notifications.unshift(notif);
-        if (state.notifications.length > 30) state.notifications.length = 30;
-        saveNotifications();
-        showRichAlertToast(notif);
-        triggeredCount++;
-      }
+      const hitTag = targetHit ? `target:${rule.targetPrice}` : `deal:${discountPct || minPct}`;
+      const dedupeKey = `${product.id}::${bestOffer.price}::${hitTag}`;
+      if (state.notifications.some((n) => n.dedupeKey === dedupeKey)) continue;
+
+      const store = STORES[bestOffer.storeId] || STORES.pchome;
+      const nowStr = new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const notif = {
+        id: "nf_real_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+        dedupeKey,
+        productId: product.id,
+        title: product.name,
+        image: safeImageUrl(product.image),
+        storeName: store.fullName,
+        storeColor: store.color,
+        oldPrice: msrp || bestOffer.price,
+        newPrice: bestOffer.price,
+        badge: targetHit ? "🎯 真實到價提醒" : "🔥 真實特價降幅提醒",
+        summary: targetHit
+          ? `${store.name} 目前即時現貨價 ${formatNT(bestOffer.price)}，已達目標價 ${formatNT(rule.targetPrice)}！`
+          : `${store.name} 限時特價 ${formatNT(bestOffer.price)}${discountPct > 0 ? `（降幅達 ${discountPct}%）` : ""}！`,
+        reasonText: targetHit
+          ? `📉 即時售價 ${formatNT(bestOffer.price)} ≤ 目標價 ${formatNT(rule.targetPrice)}（真實命中）`
+          : `🔥 限時特價／降幅 ${discountPct || minPct}% ≥ ${minPct}%（真實命中）`,
+        url: safeHttpUrl(bestOffer.url),
+        verifiedAt: nowStr,
+        deliveryChannel: state.pushSubscription ? "雲端 Web Push + 站內通知" : "站內即時通知",
+        read: false
+      };
+
+      state.notifications.unshift(notif);
+      if (state.notifications.length > 30) state.notifications.length = 30;
+      saveNotifications();
+      showRichAlertToast(notif);
+      triggeredCount++;
     }
     return triggeredCount;
   }
@@ -1250,7 +1587,7 @@
       id: "nf_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
       productId: product.id,
       title: product.name,
-      image: product.image || "./assets/icon-192.png",
+      image: safeImageUrl(product.image),
       storeName: store.fullName,
       storeColor: store.color,
       oldPrice: currentPrice,
@@ -1258,7 +1595,7 @@
       badge: triggerReasons[0].startsWith("📉") ? "📉 低於目標價提醒" : "🔥 限時特價提醒",
       summary: `${store.name} 偵測特價 ${formatNT(simulatedPrice)}（原現貨最低 ${formatNT(currentPrice)}）`,
       reasonText: triggerReasons.join(" ＋ "),
-      url: bestOffer ? bestOffer.url : store.searchUrl(product.queryKeyword || product.name),
+      url: safeHttpUrl(bestOffer ? bestOffer.url : store.searchUrl(product.queryKeyword || product.name)),
       verifiedAt: nowStr,
       deliveryChannel: state.pushSubscription ? "雲端 Web Push + 站內通知" : "站內即時通知",
       read: false
@@ -1269,13 +1606,9 @@
     saveNotifications();
     showRichAlertToast(notif);
 
-    // 若已啟用雲端背景 Web Push，一併觸發真實加密推播驗證！
+    // 若已啟用雲端背景 Web Push，依前後端合約僅帶 endpoint 觸發後端鎖定之安全測試推播
     if (state.pushSubscription) {
-      sendCloudPushTest({
-        title: `${notif.badge} ${formatNT(simulatedPrice)}`,
-        body: `${product.name}（${notif.summary}）`,
-        url: notif.url
-      });
+      sendCloudPushTest();
     }
     return notif;
   }
@@ -1302,9 +1635,12 @@
       state.modalPriceMode === "net" ? computeOfferNet(offer).netPrice : offer.price;
 
     const visibleOffers = [...inStockOffers].sort((a, b) => calcValue(a) - calcValue(b));
-    const bestPrice = visibleOffers.length ? calcValue(visibleOffers[0]) : product.msrp;
+    const bestOffer = visibleOffers[0] || null;
+    const bestOfferNet = bestOffer ? computeOfferNet(bestOffer) : null;
+    const bestPrice = bestOffer ? calcValue(bestOffer) : product.msrp;
     const maxPrice = visibleOffers.length ? calcValue(visibleOffers[visibleOffers.length - 1]) : product.msrp;
     const histMin = product.allTimeLow || bestPrice;
+    const bestCardLabel = bestOfferNet ? getCardBadgeLabel(cardCfg, bestOfferNet) : cardCfg.shortName;
 
     const rule = state.alerts[product.id] || getDefaultRule(product);
     const extKw = product.queryKeyword || product.name;
@@ -1312,13 +1648,13 @@
     el.compareModalBody.innerHTML = `
       <div class="detail-top-grid">
         <div class="detail-img-box">
-          <img src="${escapeHtml(product.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" />
+          <img src="${escapeHtml(safeImageUrl(product.image))}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(product.name)}" />
         </div>
         <div>
           <p style="margin:0;font-size:13.5px;color:#475569;">${escapeHtml(product.specs)}</p>
           <div class="detail-stats-row">
             <div class="stat-tile highlight">
-              <span>${state.modalPriceMode === "net" && cardCfg.id !== "none" ? `刷 ${cardCfg.shortName} 最低到手價` : "即時現貨最低價"}</span>
+              <span>${state.modalPriceMode === "net" && cardCfg.id !== "none" ? `刷 ${escapeHtml(bestCardLabel)} 最低到手價` : state.modalPriceMode === "net" ? "即時現貨最低含運價" : "即時現貨最低標價"}</span>
               <strong class="num">${formatNT(bestPrice)}</strong>
             </div>
             <div class="stat-tile">
@@ -1371,9 +1707,9 @@
                 <div class="offer-stock-col">
                   <span class="stock-status-text">✅ ${escapeHtml(offer.stockNote)}</span>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px;color:#64748b;">
-                    <span>原價 ${formatNT(offer.price)}</span>
-                    <span>・${offer.shipping === 0 ? "免運" : `運費 $${offer.shipping}`}</span>
-                    ${net.cardReward > 0 ? `<span style="color:#059669;font-weight:700;">・回饋 -$${net.cardReward}</span>` : ""}
+                    <span>標價 ${formatNT(offer.price)}</span>
+                    <span>・${net.shipping === 0 ? "免運" : `運費 $${net.shipping}`}</span>
+                    ${net.cardReward > 0 ? `<span style="color:#059669;font-weight:700;">・${escapeHtml(getCardBadgeLabel(cardCfg, net))} -$${net.cardReward}</span>` : ""}
                   </div>
                 </div>
                 <div class="offer-price-col">
@@ -1383,7 +1719,7 @@
                   </div>
                 </div>
                 <div>
-                  <a class="btn-buy-cta" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer">前往購買 ↗</a>
+                  <a class="btn-buy-cta" href="${escapeHtml(safeHttpUrl(offer.url))}" target="_blank" rel="noopener noreferrer">前往購買 ↗</a>
                 </div>
               </div>
             `;
@@ -1400,7 +1736,7 @@
             .filter(Boolean)
             .map(
               (st) => `
-                <a class="ext-store-link" href="${st.searchUrl(extKw)}" target="_blank" rel="noopener noreferrer">
+                <a class="ext-store-link" href="${escapeHtml(safeHttpUrl(st.searchUrl(extKw)))}" target="_blank" rel="noopener noreferrer">
                   <span class="store-dot" style="background:${st.color}"></span>
                   <span>${escapeHtml(st.name)} ↗</span>
                 </a>
@@ -1461,7 +1797,7 @@
           lastVerifyNotif
             ? `
             <div class="verify-result-box">
-              <strong>✅ 通知驗證通過（${lastVerifyNotif.verifiedAt}）</strong><br />
+              <strong>✅ 通知驗證通過（${escapeHtml(lastVerifyNotif.verifiedAt)}）</strong><br />
               命中規則：${escapeHtml(lastVerifyNotif.reasonText)}<br />
               通知內容：${escapeHtml(lastVerifyNotif.summary)}（通道：${escapeHtml(lastVerifyNotif.deliveryChannel)}）
             </div>
@@ -1481,12 +1817,34 @@
       renderCompareModalContent(lastVerifyNotif);
     });
 
-    const readFormRule = () => ({
-      enableTarget: document.getElementById("ruleEnableTarget").checked,
-      targetPrice: Math.max(1, Number(document.getElementById("alertTargetInput").value) || 0),
-      enableDeal: document.getElementById("ruleEnableDeal").checked,
-      minDiscountPct: Number(document.getElementById("alertDiscountSelect").value) || 5
-    });
+    const readFormRule = () => {
+      const enableTarget = document.getElementById("ruleEnableTarget").checked;
+      const enableDeal = document.getElementById("ruleEnableDeal").checked;
+      const targetEl = document.getElementById("alertTargetInput");
+      const rawTarget = targetEl.value.trim();
+      const parsedTarget = rawTarget === "" ? NaN : Number(rawTarget);
+
+      if (!enableTarget && !enableDeal) {
+        showToast("⚠️ 請至少勾選一項提醒條件");
+        return null;
+      }
+      if (enableTarget && (!Number.isFinite(parsedTarget) || parsedTarget <= 0)) {
+        showToast("⚠️ 請輸入大於 0 的有效目標價格（NT$）");
+        targetEl.focus();
+        return null;
+      }
+
+      const safeTarget = Number.isFinite(parsedTarget) && parsedTarget > 0
+        ? Math.round(parsedTarget)
+        : Math.max(1, getDefaultRule(product).targetPrice);
+
+      return {
+        enableTarget,
+        targetPrice: safeTarget,
+        enableDeal,
+        minDiscountPct: Number(document.getElementById("alertDiscountSelect").value) || 5
+      };
+    };
 
     const persistProductTrack = async (newRule) => {
       state.alerts[product.id] = newRule;
@@ -1494,32 +1852,31 @@
       state.trackedSnapshots[product.id] = product;
       saveJson(ALERTS_KEY, state.alerts);
       saveWatchlist();
-      if (state.pushSubscription) await syncAlertToCloud(product, newRule);
+      if (state.pushSubscription) {
+        return await syncAlertToCloud(product, newRule);
+      }
+      return true;
     };
 
     document.getElementById("priceAlertForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const newRule = readFormRule();
-      if (!newRule.enableTarget && !newRule.enableDeal) {
-        showToast("⚠️ 請至少勾選一項提醒條件");
-        return;
-      }
-      await persistProductTrack(newRule);
+      if (!newRule) return;
+      const cloudOk = await persistProductTrack(newRule);
       renderResults();
       const realHits = checkLivePriceAlerts([product]);
       if (realHits > 0) {
         renderCompareModalContent(state.notifications[0]);
+      } else if (state.pushSubscription) {
+        if (cloudOk) showToast("☁️ 已儲存並同步至雲端背景排程監控！");
       } else {
-        showToast(state.pushSubscription ? "☁️ 已儲存並同步至雲端背景排程監控！" : "✅ 已儲存追蹤規則！");
+        showToast("✅ 已儲存追蹤規則！");
       }
     });
 
     document.getElementById("verifyAlertNowBtn").addEventListener("click", async () => {
       const newRule = readFormRule();
-      if (!newRule.enableTarget && !newRule.enableDeal) {
-        showToast("⚠️ 請至少勾選一項提醒條件");
-        return;
-      }
+      if (!newRule) return;
       await persistProductTrack(newRule);
       const notif = triggerPriceAlertVerification(product, newRule);
       renderResults();
@@ -1540,8 +1897,10 @@
     if (state.watchlist.has(productId)) {
       state.watchlist.delete(productId);
       delete state.trackedSnapshots[productId];
+      delete state.alerts[productId];
+      saveJson(ALERTS_KEY, state.alerts);
       deleteAlertFromCloud(productId);
-      showToast("已從追蹤清單移除");
+      showToast("已從追蹤清單與降價提醒移除");
     } else if (product) {
       state.watchlist.add(productId);
       state.trackedSnapshots[productId] = product;
@@ -1593,7 +1952,7 @@
           ].filter(Boolean).join(" ／ ");
           return `
             <div class="watchlist-item">
-              <img src="${escapeHtml(p.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(p.name)}" />
+              <img src="${escapeHtml(safeImageUrl(p.image))}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="${escapeHtml(p.name)}" />
               <div class="watchlist-item-info">
                 <h4>${escapeHtml(p.name)}</h4>
                 <div style="font-size:13px;color:#ea580c;font-weight:800;">現貨最低：${formatNT(best)}</div>
@@ -1647,7 +2006,8 @@
   }
 
   function renderNotifModalContent() {
-    const isSubscribed = Boolean(state.pushSubscription);
+    const perm = getNotificationPermissionState();
+    const isSubscribed = Boolean(state.pushSubscription) && perm === "granted";
     el.notifModalBody.innerHTML = `
       <div class="cloud-push-banner">
         <div>
@@ -1658,11 +2018,23 @@
           ${
             isSubscribed
               ? `<button type="button" class="btn-small-primary" id="sendRealCloudTestBtn">🚀 發送真實背景推播測試</button>
-                 <button type="button" class="btn-outline" id="runCloudCheckBtn" style="color:#0f172a;">⚡ 立即雲端巡檢</button>`
+                 <button type="button" class="btn-outline" id="runCloudCheckBtn" style="color:#0f172a;">⚡ 立即雲端巡檢</button>
+                 <button type="button" class="btn-danger-outline" id="disableCloudPushBtn">🔕 停用／退訂雲端推播</button>`
               : `<button type="button" class="btn-small-primary" id="enableCloudPushBtn">🔔 立即啟用背景推播</button>`
           }
         </div>
       </div>
+
+      ${
+        perm === "denied"
+          ? `<div class="push-denied-guide">
+              <strong>⚠️ 瀏覽器目前封鎖了本網站的通知權限</strong>
+              您先前已拒絕通知權限，瀏覽器無法再次主動彈出授權視窗。請依下列方式重新開啟：<br />
+              • <strong>Chrome / Edge</strong>：點擊網址列左側圖示 →「網站設定」→ 將「通知」改為<strong>允許</strong>，再重新整理頁面。<br />
+              • <strong>Safari（iOS 主畫面 App）</strong>：前往 iPhone「設定」→「通知」→ 找到「比價雷達」開啟允許通知。
+            </div>`
+          : ""
+      }
 
       <div class="notif-toolbar">
         <strong style="font-size:14.5px;">通知與驗證紀錄（${state.notifications.length} 筆）</strong>
@@ -1681,7 +2053,7 @@
               .map(
                 (n) => `
                 <div class="notif-card">
-                  <img src="${escapeHtml(n.image || "./assets/icon-192.png")}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="" />
+                  <img src="${escapeHtml(safeImageUrl(n.image))}" referrerpolicy="no-referrer" onerror="this.src='./assets/icon-192.png'" alt="" />
                   <div class="notif-card-body">
                     <div class="notif-card-head">
                       <span class="perk-chip orange">${escapeHtml(n.badge)}</span>
@@ -1691,7 +2063,7 @@
                     <h4>${escapeHtml(n.title)}</h4>
                     <p>${escapeHtml(n.summary)}<br /><span style="color:#1d4ed8;font-weight:600;">命中條件：${escapeHtml(n.reasonText)}</span></p>
                     <div style="display:flex;gap:10px;align-items:center;">
-                      <a href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer" class="btn-small-primary" style="padding:5px 11px;font-size:12px;">立即前往購買 ↗</a>
+                      <a href="${escapeHtml(safeHttpUrl(n.url))}" target="_blank" rel="noopener noreferrer" class="btn-small-primary" style="padding:5px 11px;font-size:12px;">立即前往購買 ↗</a>
                       <button type="button" class="text-btn" data-notif-open-prod="${escapeHtml(n.productId)}">查看比價詳情</button>
                     </div>
                   </div>
@@ -1706,6 +2078,14 @@
     if (enableBtn) {
       enableBtn.addEventListener("click", async () => {
         await enableCloudWebPush();
+        renderNotifModalContent();
+      });
+    }
+
+    const disableBtn = document.getElementById("disableCloudPushBtn");
+    if (disableBtn) {
+      disableBtn.addEventListener("click", async () => {
+        await disableCloudWebPush();
         renderNotifModalContent();
       });
     }
@@ -1755,8 +2135,22 @@
     const maxStr = el.maxPriceInput.value.trim();
     let minV = minStr !== "" ? Number(minStr) : null;
     let maxV = maxStr !== "" ? Number(maxStr) : null;
-    if (minV !== null && minV < 0) minV = 0;
-    if (maxV !== null && maxV < 0) maxV = 0;
+    if (minV !== null && !Number.isFinite(minV)) {
+      minV = null;
+      el.minPriceInput.value = "";
+    }
+    if (maxV !== null && !Number.isFinite(maxV)) {
+      maxV = null;
+      el.maxPriceInput.value = "";
+    }
+    if (minV !== null && minV < 0) {
+      minV = 0;
+      el.minPriceInput.value = "0";
+    }
+    if (maxV !== null && maxV < 0) {
+      maxV = 0;
+      el.maxPriceInput.value = "0";
+    }
     if (minV !== null && maxV !== null && minV > maxV) {
       [minV, maxV] = [maxV, minV];
       el.minPriceInput.value = String(minV);
@@ -1773,6 +2167,7 @@
     state.query = "";
     state.category = "全部商品";
     state.selectedBrand = "";
+    state.selectedBrandLabel = "";
     state.excludeAccessories = true;
     state.excludeRefurbished = true;
     state.specialDealOnly = false;
@@ -1839,6 +2234,7 @@
     el.searchDropdown.addEventListener("click", (e) => {
       const clearAll = e.target.closest("#clearAllHistBtn");
       if (clearAll) {
+        e.stopPropagation();
         state.searchHistory = [];
         saveJson(SEARCH_HISTORY_KEY, []);
         renderSearchDropdown();
@@ -1865,9 +2261,16 @@
 
     el.searchForm.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (isComposing) return;
       state.query = el.searchInput.value;
       el.clearSearchBtn.classList.toggle("hidden", !state.query.trim());
       scheduleSearch(true);
+    });
+
+    el.searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (isComposing || e.isComposing)) {
+        e.preventDefault();
+      }
     });
 
     el.searchInput.addEventListener("compositionstart", () => { isComposing = true; });
@@ -1875,6 +2278,7 @@
       isComposing = false;
       state.query = el.searchInput.value;
       el.clearSearchBtn.classList.toggle("hidden", !state.query.trim());
+      closeSearchDropdown();
       scrollToTop(true);
       scheduleSearch(false);
     });
@@ -1918,12 +2322,23 @@
       const pill = e.target.closest(".brand-pill");
       if (!pill) return;
       state.selectedBrand = pill.getAttribute("data-brand") || "";
+      state.selectedBrandLabel = pill.getAttribute("data-brand-label") || state.selectedBrand;
       renderResults();
     });
 
+    // 手機跨站直達面板折疊／展開
+    if (el.toggleLiveJumpBtn) {
+      el.toggleLiveJumpBtn.addEventListener("click", () => {
+        state.liveJumpExpanded = !state.liveJumpExpanded;
+        el.liveJumpPanel.classList.toggle("mobile-expanded", state.liveJumpExpanded);
+        el.toggleLiveJumpBtn.setAttribute("aria-expanded", state.liveJumpExpanded ? "true" : "false");
+        el.toggleLiveJumpBtn.textContent = state.liveJumpExpanded ? "收合 12 站 ▴" : "展開全部 12 站 ▾";
+      });
+    }
+
     // 網購神卡試算切換
     el.creditCardSelect.addEventListener("change", (e) => {
-      state.creditCardId = e.target.value;
+      state.creditCardId = CREDIT_CARDS[e.target.value] ? e.target.value : "none";
       el.customRateRow.classList.toggle("hidden", state.creditCardId !== "custom");
       saveJson(CARD_PREF_KEY, { cardId: state.creditCardId, customRate: state.customCardRate });
       updateCardHint();
@@ -1931,10 +2346,20 @@
     });
 
     el.customRateInput.addEventListener("input", (e) => {
-      state.customCardRate = Math.max(0, Math.min(30, Number(e.target.value) || 0));
+      const rawStr = e.target.value.trim();
+      const rawNum = rawStr === "" ? 0 : Number(rawStr);
+      const clamped = sanitizeCustomRate(rawStr === "" ? 0 : rawNum, 0);
+      if (rawStr !== "" && (!Number.isFinite(rawNum) || rawNum < 0 || rawNum > 30)) {
+        e.target.value = String(clamped);
+      }
+      state.customCardRate = clamped;
       saveJson(CARD_PREF_KEY, { cardId: state.creditCardId, customRate: state.customCardRate });
       updateCardHint();
       renderResults();
+    });
+
+    el.customRateInput.addEventListener("blur", () => {
+      el.customRateInput.value = String(state.customCardRate);
     });
 
     // 精準與配送篩選
@@ -1997,8 +2422,11 @@
         state.category = "全部商品"; fetchLiveData(); return;
       } else if (act === "clearBrand") {
         state.selectedBrand = "";
+        state.selectedBrandLabel = "";
       } else if (act === "clearCard") {
-        state.creditCardId = "none"; initCreditCardUI();
+        state.creditCardId = "none";
+        saveJson(CARD_PREF_KEY, { cardId: state.creditCardId, customRate: state.customCardRate });
+        initCreditCardUI();
       } else if (act === "clearDeal") {
         state.specialDealOnly = false; el.filterSpecialDeal.checked = false;
       } else if (act === "clearFast") {
@@ -2076,6 +2504,8 @@
         const pid = remBtn.getAttribute("data-watch-remove");
         state.watchlist.delete(pid);
         delete state.trackedSnapshots[pid];
+        delete state.alerts[pid];
+        saveJson(ALERTS_KEY, state.alerts);
         deleteAlertFromCloud(pid);
         saveWatchlist();
         renderWatchlistModalContent();
@@ -2105,8 +2535,15 @@
     el.closeSidebarBtn.addEventListener("click", () => setMobileSidebar(false));
     el.sidebarBackdrop.addEventListener("click", () => setMobileSidebar(false));
 
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 980 && el.filterSidebar.classList.contains("mobile-open")) {
+        setMobileSidebar(false);
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing) {
+        if (e.target && e.target.tagName === "SELECT") return;
         closeAllModals();
         setMobileSidebar(false);
         closeSearchDropdown();

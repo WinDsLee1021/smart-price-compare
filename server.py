@@ -11,6 +11,7 @@ PriceRadar 比價雷達 — 即時跨平台人氣商品與現貨比價後端伺�
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -18,8 +19,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8765"))
 CACHE_TTL_SEC = 180  # 3 分鐘即時快取（點擊重驗庫存可強制刷新）
+CACHE_MAX_SIZE = 100
 
 HEADERS = {
     "User-Agent": (
@@ -76,6 +79,33 @@ ACCESSORY_WORDS = [
 ]
 
 _CACHE = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_get(key: str):
+    now = time.time()
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if not entry:
+            return None
+        ts, payload = entry
+        if now - ts < CACHE_TTL_SEC:
+            return payload
+        _CACHE.pop(key, None)
+        return None
+
+
+def _cache_set(key: str, payload: dict):
+    now = time.time()
+    with _CACHE_LOCK:
+        if len(_CACHE) >= CACHE_MAX_SIZE:
+            expired = [k for k, (ts, _) in _CACHE.items() if now - ts >= CACHE_TTL_SEC]
+            for k in expired:
+                _CACHE.pop(k, None)
+            while len(_CACHE) >= CACHE_MAX_SIZE:
+                oldest = min(_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _CACHE.pop(oldest, None)
+        _CACHE[key] = (now, payload)
 
 
 def http_get_text(url: str, timeout: float = 8.0) -> str:
@@ -414,6 +444,7 @@ def group_offers_into_products(raw_offers: list, query: str, category_hint: str 
             clean_kw = clean_model_keyword(offer["name"], query)
             groups.append({
                 "id": f"live-{offer['id']}",
+                "productKey": offer["id"],
                 "name": offer["name"],
                 "category": cat,
                 "brand": clean_kw.split()[0] if clean_kw else "",
@@ -518,11 +549,10 @@ def live_category_popular(cat_name: str, refresh: bool = False) -> dict:
         cat_name = "全部商品"
 
     cache_key = f"cat::{cat_name}"
-    now = time.time()
-    if not refresh and cache_key in _CACHE:
-        ts, payload = _CACHE[cache_key]
-        if now - ts < CACHE_TTL_SEC:
-            return payload
+    if not refresh:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
 
     cfg = CATEGORY_RANK_SOURCES[cat_name]
     pchome_cates = cfg["pchome_cates"]
@@ -560,18 +590,17 @@ def live_category_popular(cat_name: str, refresh: bool = False) -> dict:
         "sources": source_counts,
         "products": products,
     }
-    _CACHE[cache_key] = (now, payload)
+    _cache_set(cache_key, payload)
     return payload
 
 
 def cached_search(query: str, refresh: bool = False) -> dict:
     q_norm = query.strip().lower()
     cache_key = f"search::{q_norm}"
-    now = time.time()
-    if not refresh and cache_key in _CACHE:
-        ts, payload = _CACHE[cache_key]
-        if now - ts < CACHE_TTL_SEC:
-            return payload
+    if not refresh:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
 
     res = live_search_keyword(query, limit_per_store=10)
     payload = {
@@ -582,7 +611,7 @@ def cached_search(query: str, refresh: bool = False) -> dict:
         "sources": res["sources"],
         "products": res["products"],
     }
-    _CACHE[cache_key] = (now, payload)
+    _cache_set(cache_key, payload)
     return payload
 
 
@@ -600,8 +629,8 @@ class PriceRadarHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def end_headers(self):
-        # 避免瀏覽器在本機開發時快取舊版 HTML/CSS/JS
-        if not self.path.startswith("/assets/"):
+        # 避免瀏覽器在本機開發時快取舊版 HTML/CSS/JS（API 回應已由 send_json 設為 no-store，不重複送出）
+        if not self.path.startswith("/assets/") and not self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
@@ -636,8 +665,8 @@ class PriceRadarHandler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), PriceRadarHandler)
-    print(f"PriceRadar 即時比價伺服器已啟動：http://localhost:{PORT}", flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), PriceRadarHandler)
+    print(f"PriceRadar 即時比價伺服器已啟動：http://{HOST}:{PORT}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

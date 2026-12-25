@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261225-16" />
+  <link rel="stylesheet" href="./styles.css?v=20261225-17" />
 </head>
 <body>
   <!-- 頂部主導覽列 -->
@@ -47,7 +47,7 @@
             <input
               type="text"
               id="searchInput"
-              placeholder="輸入商品名稱、品牌或型號，立即跨平台比價…"
+              placeholder="搜尋商品、品牌或型號立即比價…"
               autocomplete="off"
             />
             <button type="button" class="clear-search-btn hidden" id="clearSearchBtn" aria-label="清除搜尋">✕</button>
@@ -196,14 +196,21 @@
       <!-- 跨平台任意關鍵字即時直達面板 -->
       <div class="live-jump-panel hidden" id="liveJumpPanel">
         <div class="live-jump-head">
-          <div>
+          <div class="live-jump-title-col">
             <h3>🚀 跨 12 大購物網站即時比價「<span id="liveJumpKeyword"></span>」</h3>
-            <p>同步列出 5 大即時現貨結果，並可一鍵前往 momo、酷澎、蝦皮等各大購物網站查價：</p>
+            <p class="live-jump-sub">同步列出 5 大即時現貨結果，並可一鍵前往 momo、酷澎、蝦皮等各大購物網站查價：</p>
           </div>
           <div class="live-jump-actions">
             <button type="button" class="btn-outline" id="trackKeywordBtn">🔔 追蹤此關鍵字特價</button>
             <button type="button" class="btn-small-primary" id="openTop3LiveBtn">一鍵開啟 momo／酷澎／蝦皮 ↗</button>
           </div>
+        </div>
+        <div class="live-jump-mobile-bar" id="liveJumpMobileBar">
+          <div class="live-jump-mobile-row">
+            <span class="live-jump-mobile-label">🚀 跨12站查價</span>
+            <button type="button" class="live-jump-expand-btn" id="toggleLiveJumpBtn" aria-expanded="false">展開全部 12 站 ▾</button>
+          </div>
+          <div class="live-jump-mobile-pills" id="liveJumpMobilePills"></div>
         </div>
         <div class="live-jump-grid" id="liveJumpGrid"></div>
       </div>
@@ -310,7 +317,7 @@
   <!-- 頁內 Toast / 降價通知彈出容器 -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./data.js?v=20261225-16"></script>
-  <script src="./app.js?v=20261225-16"></script>
+  <script src="./data.js?v=20261225-17"></script>
+  <script src="./app.js?v=20261225-17"></script>
 </body>
 </html>
