@@ -8,6 +8,19 @@
 
 ---
 
+## [v5.2] - 2026-12-26｜全新品牌 LOGO 視覺重設計（提案 A・極簡光學雷達）
+
+- **全站與行動裝置主畫面圖示一致性升級**：
+  - 採用「提案 A｜極簡光學雷達（深海午夜藍 `#0B2246` × 負空間幾何價格標籤 × 電光暖橘標靶光點）」1024×1024 滿版無邊距高清母檔，重新產製全套 5 種規格圖示：
+    - `assets/favicon-32.png`（瀏覽器分頁圖示）
+    - `assets/apple-touch-icon.png`（iOS Safari 加入主畫面 180×180）
+    - `assets/icon-192.png`（網站導覽列／頁尾／通知圖示 192×192）
+    - `assets/icon-512.png`（Android PWA 啟動圖示 512×512）
+    - `assets/icon-maskable-512.png`（Android 自適應安全區 Maskable 圖示 512×512）
+  - 同步更新 `index.html`、`manifest.json` 主題色為 `#0B2246`，並升級圖示防快取版號 `?v=20261226-19` 與 Service Worker `priceradar-v19`。
+
+---
+
 ## [v5.1] - 2026-12-25｜全端安全加固、到手價口徑統一、精準過濾升級與行動端體驗全面修復
 
 ### 安全防護與 PWA 強健性（P0 / P1）
